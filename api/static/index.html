@@ -69,6 +69,12 @@
   .source .mark { position: absolute; left: 0; right: 0; background: rgba(255, 204, 51, .22); pointer-events: none; }
   .notice { border: 1px solid var(--line); border-left: 8px solid #f28500; background: var(--box); padding: 8px 14px; margin: 12px 0; }
   .notice.error { border-left-color: #b32424; }
+  .ask { border: 1px solid var(--line); background: var(--box); padding: 10px; margin: 16px 0; }
+  .ask textarea { width: 100%; resize: vertical; }
+  .ask .row { display: flex; gap: 14px; align-items: center; margin-top: 6px; font-size: 13px; }
+  .ask .row button { margin-left: auto; }
+  .question { font-weight: 700; font-size: 16px; margin: 24px 0 4px; padding: 8px 12px; background: var(--box); border-left: 4px solid var(--link); white-space: pre-wrap; }
+  .stage > summary { font-size: 13px; margin: 8px 0; }
   .bar { height: 8px; background: var(--faint); margin-top: 8px; }
   .bar span { display: block; height: 100%; background: #36c; }
   @media (max-width: 800px) { .layout { flex-direction: column; } nav { position: static; width: 100%; max-height: none; } .infobox { float: none; width: 100%; margin: 0 0 16px; } }
@@ -114,10 +120,12 @@
 <script src="vendor/mermaid.min.js"></script>
 <script src="vendor/svg-pan-zoom.min.js"></script>
 <script src="links.js"></script>
+<script src="chat.js"></script>
 <script>
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", suppressErrorRendering: true });
 
 const { slug, linkCitations } = wikiLinks;
+const { answer } = wikiChat;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript",
@@ -125,9 +133,12 @@ const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "ja
 let providers = [];
 let wiki = null;      // { key, data } of the wiki on screen
 let generating = null;
+const chats = {};     // by wiki: { turns, running: AbortController | null, files }
 let diagramCount = 0;
 
 const link = (params) => "#" + new URLSearchParams(params);
+const render = (markdown, files, here) => DOMPurify.sanitize(marked.parse(linkCitations(markdown, files, here)),
+  { FORBID_TAGS: ["img", "style", "form", "input"] });
 const cacheQuery = (repo, lang) => new URLSearchParams({ owner: "local", repo, repo_type: "local", language: lang });
 const folderOf = (data, repo) => data.repo?.repoUrl || repo;
 
@@ -224,7 +235,9 @@ async function route() {
       if (!data) return fail(`There is no wiki for "${repo}" yet.`);
       wiki = { key: `${repo}/${lang}`, data };
     }
-    await (hash.get("file") ? showFile(hash, repo, lang) : showArticle(hash, repo, lang));
+    if (hash.get("file")) await showFile(hash, repo, lang);
+    else if (hash.get("view") === "ask") await showAsk(repo, lang);
+    else await showArticle(hash, repo, lang);
   } catch (error) {
     fail(error);
   }
@@ -242,7 +255,7 @@ function articleList(data, repo, lang, currentId) {
     return `<li><b>${esc(s.title)}</b><ul>${own}${(s.subsections || []).map(section).join("")}</ul></li>`;
   };
   const tree = (rootSections || []).map(section).join("");
-  return `<h2>Articles</h2><ul>${tree}${pages.filter((p) => !listed.has(p.id)).map(item).join("")}</ul>`;
+  return `<h2>Articles</h2><ul><li><a href="${link({ repo, lang, view: "ask" })}">Ask a question</a></li>${tree}${pages.filter((p) => !listed.has(p.id)).map(item).join("")}</ul>`;
 }
 
 async function showArticle(hash, repo, lang) {
@@ -269,12 +282,13 @@ async function showArticle(hash, repo, lang) {
   let content;
   if (source) content = `<pre><code class="language-markdown">${esc(page.content)}</code></pre>`;
   else if (!body) content = `<div class="notice">The model returned an empty article. Use <b>Regenerate</b> to try again.</div>`;
-  else content = DOMPurify.sanitize(marked.parse(linkCitations(body, files, { repo, lang })), { FORBID_TAGS: ["img", "style", "form", "input"] });
+  else content = render(body, files, { repo, lang });
 
   show(page.title, `
     <div class="tabs">
       <a class="${source ? "" : "on"}" href="${link(here)}">Read</a>
       <a class="${source ? "on" : ""}" href="${link({ ...here, view: "source" })}">View source</a>
+      <a href="${link({ repo, lang, view: "ask" })}">Ask</a>
       <a class="right" id="copy">Copy link</a>
       <a data-export="markdown">Export Markdown</a>
       <a data-export="json">Export JSON</a>
@@ -333,11 +347,15 @@ async function showArticle(hash, repo, lang) {
   };
   window.scrollTo(0, 0);
 
-  for (const code of article.querySelectorAll("pre code")) {
-    if (!code.classList.contains("language-mermaid")) { Prism.highlightElement(code); continue; }
-    await drawDiagram(code);
-  }
+  await decorate(article);
   if (hash.get("section")) $(hash.get("section"))?.scrollIntoView();
+}
+
+async function decorate(element) {
+  for (const code of element.querySelectorAll("pre code")) {
+    if (code.classList.contains("language-mermaid")) await drawDiagram(code);
+    else Prism.highlightElement(code);
+  }
 }
 
 async function drawDiagram(code) {
@@ -385,6 +403,122 @@ async function showFile(hash, repo, lang) {
   Prism.highlightElement($("main").querySelector("code"));
   window.scrollTo(0, 0);
   if (start) $("main").querySelector(".cited")?.scrollIntoView({ block: "center" });
+}
+
+async function showAsk(repo, lang) {
+  const { data, key } = wiki;
+  const chat = (chats[key] ||= { turns: [], running: null, files: data.wiki_structure.pages.flatMap((p) => p.filePaths) });
+  show(`Ask about ${repo}`, `
+    <div class="tabs"><a href="${link({ repo, lang })}">Articles</a><a class="on">Ask</a><a class="right" id="clear">New conversation</a></div>
+    <article id="answers"></article>
+    <form class="ask" id="ask">
+      <textarea id="question" rows="3" placeholder="Ask about the code in this folder" required></textarea>
+      <div class="row">
+        <label><input type="checkbox" id="deep"> Deep Research (up to 5 rounds)</label>
+        <button id="send"></button>
+      </div>
+    </form>`, articleList(data, repo, lang));
+
+  $("ask").onsubmit = (event) => {
+    event.preventDefault();
+    if (chat.running) return chat.running.abort();
+    ask(chat, data, repo, lang, $("question").value.trim(), $("deep").checked);
+  };
+  $("question").onkeydown = (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !chat.running) {
+      event.preventDefault();
+      $("ask").requestSubmit();
+    }
+  };
+  $("clear").onclick = () => {
+    chat.running?.abort();
+    delete chats[key];
+    showAsk(repo, lang);
+  };
+  await drawChat(chat, repo, lang);
+
+  // Citations may name any file in the folder, not only those the articles use.
+  if (!chat.listed) {
+    const query = new URLSearchParams({ path: folderOf(data, repo) });
+    const tree = await api(`/local_repo/structure?${query}`).catch(() => null);
+    if (tree) {
+      chat.files = [...new Set([...chat.files, ...tree.file_tree.split("\n").filter(Boolean)])];
+      chat.listed = true;
+    }
+  }
+}
+
+// Draw the conversation, if it is the one on screen.
+async function drawChat(chat, repo, lang) {
+  const box = $("answers");
+  if (!box || chats[`${repo}/${lang}`] !== chat) return;
+  const prose = (text) => render(text, chat.files, { repo, lang });
+  box.innerHTML = chat.turns.map((turn, i) => {
+    const live = chat.running && i === chat.turns.length - 1;
+    const stages = turn.stages.map((text, n) => n < turn.stages.length - 1
+      ? `<details class="stage"><summary>Research round ${n + 1}</summary>${prose(text)}</details>` : prose(text)).join("");
+    return `<div class="question">${esc(turn.question)}</div>${stages}
+      ${live ? `<p class="tagline">${turn.deep ? `Researching, round ${Math.max(1, turn.stages.length)}…` : "Thinking…"}</p>` : ""}
+      ${turn.error ? `<div class="notice error">${esc(turn.error)}</div>` : ""}`;
+  }).join("");
+  $("send").textContent = chat.running ? "Stop" : "Ask";
+  box.querySelectorAll("a[href]").forEach((a) => {
+    const href = a.getAttribute("href");
+    if (href.startsWith("#repo=")) return;
+    if (/^https?:/.test(href)) { a.target = "_blank"; a.rel = "noopener noreferrer"; } else a.replaceWith(...a.childNodes);
+  });
+  // Models often name a file in code style instead of citing it, so link those too.
+  const paths = [...new Set(chat.files.map((f) => f.replace(/^[\\/]+/, "")))];
+  box.querySelectorAll("code").forEach((code) => {
+    if (code.closest("pre, a")) return;
+    const matches = paths.filter((p) => p === code.textContent || p.endsWith(`/${code.textContent}`));
+    if (matches.length !== 1) return;
+    const a = document.createElement("a");
+    a.href = link({ repo, lang, file: matches[0] });
+    code.replaceWith(a);
+    a.append(code);
+  });
+  // Diagrams and colours wait for the full text.
+  if (!chat.running) await decorate(box);
+}
+
+async function ask(chat, data, repo, lang, question, deep) {
+  if (!question) return;
+  const turn = { question, deep, stages: [] };
+  chat.turns.push(turn);
+  chat.running = new AbortController();
+  const { signal } = chat.running;
+  $("question").value = "";
+
+  let queued = false;
+  const update = () => {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => { queued = false; if (chat.running) drawChat(chat, repo, lang); }, 150);
+  };
+  const send = async (body, onText) => {
+    const res = await fetch("/chat/completions/stream", { method: "POST", signal, headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repo_url: folderOf(data, repo), type: "local", language: lang,
+        provider: $("provider").value, model: $("model").value, ...body }) });
+    if (!res.ok) throw new Error(`${res.status}: ${(await res.json().catch(() => ({}))).detail || res.statusText}`);
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let text = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text;
+      onText((text += value));
+    }
+  };
+
+  drawChat(chat, repo, lang);
+  try {
+    await answer(chat.turns, send, update);
+    if (!turn.stages.some((text) => text.trim())) turn.error = "The model returned an empty answer. Ask again.";
+  } catch (error) {
+    turn.error = signal.aborted ? "Stopped." : error.message;
+  }
+  chat.running = null;
+  await drawChat(chat, repo, lang);
 }
 
 async function exportWiki(format, data, repo) {

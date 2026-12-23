@@ -77,6 +77,8 @@ python -m uvicorn api.main:app --port 8001
 
 Open http://127.0.0.1:8001/ui/ and enter the full path of a folder, for example `/Users/you/project` or `C:\code\project`.
 
+Use **Ask** on any article to question the code. **Deep Research** asks the model in up to five rounds. Conversations are not saved.
+
 Indexes and wikis are saved in `.adalflow` in your home folder. Delete a folder's file in `.adalflow/repo/databases` to index it again after its code changes.
 
 ## How indexing works
