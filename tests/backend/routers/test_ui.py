@@ -12,6 +12,8 @@ def test_ui_page_and_its_scripts_are_served():
     assert page.status_code == 200
     assert "DeepWiki" in page.text
 
-    for name in ("marked.umd.js", "purify.min.js", "mermaid.min.js"):
+    for name in ("marked.umd.js", "purify.min.js", "mermaid.min.js", "prism.bundle.js", "svg-pan-zoom.min.js"):
         assert f"vendor/{name}" in page.text
         assert client.get(f"/ui/vendor/{name}").status_code == 200
+
+    assert client.get("/ui/links.js").status_code == 200

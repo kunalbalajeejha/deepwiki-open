@@ -4,81 +4,132 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DeepWiki</title>
+<link rel="stylesheet" href="vendor/prism.min.css">
 <style>
+  :root { --bg: #fff; --fg: #202122; --muted: #54595d; --line: #a2a9b1; --faint: #eaecf0; --box: #f8f9fa; --link: #36c; }
+  :root[data-theme="dark"] { --bg: #101418; --fg: #eaecf0; --muted: #a2a9b1; --line: #54595d; --faint: #27292d; --box: #202122; --link: #88a3e8; }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.6 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: #202122; background: #fff; }
-  a { color: #36c; text-decoration: none; cursor: pointer; }
+  body { margin: 0; font: 14px/1.6 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color: var(--fg); background: var(--bg); }
+  a { color: var(--link); text-decoration: none; cursor: pointer; }
   a:hover { text-decoration: underline; }
-  header { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; padding: 10px 24px; border-bottom: 1px solid #eaecf0; }
-  .wordmark { font: 24px "Linux Libertine", Georgia, "Times New Roman", serif; color: #202122; }
-  .wordmark small { display: block; font: 11px/1 sans-serif; color: #54595d; }
-  form { display: flex; flex: 1; max-width: 640px; }
-  input { flex: 1; min-width: 0; padding: 6px 10px; border: 1px solid #a2a9b1; border-radius: 2px 0 0 2px; font: inherit; }
-  button { padding: 6px 14px; border: 1px solid #a2a9b1; background: #f8f9fa; font: inherit; font-weight: 700; cursor: pointer; border-radius: 2px; }
-  form button { border-left: 0; border-radius: 0 2px 2px 0; }
-  button:disabled { color: #72777d; cursor: default; }
-  .layout { display: flex; gap: 32px; max-width: 1400px; margin: 0 auto; padding: 16px 24px 48px; align-items: flex-start; }
-  nav { width: 230px; flex: none; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
-  nav h2 { font-size: 14px; margin: 12px 0 4px; padding-bottom: 4px; border-bottom: 1px solid #a2a9b1; }
+  .wrap { width: 100%; max-width: 1280px; margin: 0 auto; padding: 0 24px; }
+  header { border-bottom: 1px solid var(--faint); padding: 10px 0; }
+  header .wrap { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .wordmark { font: 24px "Linux Libertine", Georgia, "Times New Roman", serif; color: var(--fg); }
+  .wordmark small { display: block; font: 11px/1 sans-serif; color: var(--muted); }
+  form { flex: 1; min-width: 280px; }
+  .search { display: flex; }
+  input, select, textarea { padding: 6px 10px; border: 1px solid var(--line); border-radius: 2px; font: inherit; color: var(--fg); background: var(--bg); }
+  .search input { flex: 1; min-width: 0; }
+  button { padding: 6px 14px; border: 1px solid var(--line); background: var(--box); color: var(--fg); font: inherit; font-weight: 700; cursor: pointer; border-radius: 2px; }
+  button:disabled { opacity: .5; cursor: default; }
+  summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+  .options { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; padding: 8px 0; font-size: 12px; }
+  .options label { display: flex; flex-direction: column; }
+  .layout { display: flex; gap: 32px; padding-top: 16px; padding-bottom: 48px; align-items: flex-start; }
+  nav { width: 240px; flex: none; position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+  nav:empty { display: none; }
+  nav h2 { font-size: 14px; margin: 12px 0 4px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
   nav ul { list-style: none; margin: 0; padding: 0; }
   nav li { padding: 2px 0; }
-  nav li.sub { padding-left: 14px; font-size: 13px; }
-  nav li.current > a { color: #202122; font-weight: 700; }
+  nav ul ul, nav li.sub { padding-left: 14px; font-size: 13px; }
+  nav li.current > a { color: var(--fg); font-weight: 700; }
   main { flex: 1; min-width: 0; }
-  .tabs { display: flex; gap: 18px; border-bottom: 1px solid #a2a9b1; font-size: 13px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 18px; border-bottom: 1px solid var(--line); font-size: 13px; }
   .tabs a { padding: 4px 0; }
-  .tabs a.on { color: #202122; border-bottom: 2px solid #202122; }
+  .tabs a.on { color: var(--fg); border-bottom: 2px solid var(--fg); }
   .tabs .right { margin-left: auto; }
-  h1, article h2 { font-family: "Linux Libertine", Georgia, "Times New Roman", serif; font-weight: 400; border-bottom: 1px solid #a2a9b1; line-height: 1.3; }
-  h1 { font-size: 30px; margin: 12px 0 4px; }
+  h1, article h2 { font-family: "Linux Libertine", Georgia, "Times New Roman", serif; font-weight: 400; border-bottom: 1px solid var(--line); line-height: 1.3; }
+  h1 { font-size: 30px; margin: 4px 0; overflow-wrap: anywhere; }
   article h2 { font-size: 24px; margin: 24px 0 8px; }
   article h3 { font-size: 17px; margin: 18px 0 6px; }
-  .tagline { font-size: 12px; color: #54595d; margin-bottom: 12px; }
-  .infobox { float: right; width: 300px; margin: 0 0 16px 20px; padding: 8px; border: 1px solid #a2a9b1; background: #f8f9fa; font-size: 12.5px; overflow-wrap: anywhere; }
+  .tagline { font-size: 12px; color: var(--muted); margin: 4px 0 12px; }
+  .infobox { float: right; width: 300px; margin: 0 0 16px 20px; padding: 8px; border: 1px solid var(--line); background: var(--box); font-size: 12.5px; overflow-wrap: anywhere; }
   .infobox caption { font-weight: 700; font-size: 14px; padding-bottom: 6px; }
   .infobox th { text-align: left; vertical-align: top; padding: 2px 8px 2px 0; white-space: nowrap; }
-  article table:not(.infobox) { border-collapse: collapse; background: #f8f9fa; margin: 12px 0; }
-  article table:not(.infobox) th, article table:not(.infobox) td { border: 1px solid #a2a9b1; padding: 4px 10px; }
-  article table:not(.infobox) th { background: #eaecf0; }
-  code { font-family: Menlo, Consolas, monospace; font-size: 12.5px; background: #f8f9fa; border: 1px solid #eaecf0; border-radius: 2px; padding: 0 3px; }
-  pre { background: #f8f9fa; border: 1px solid #eaecf0; padding: 12px; overflow: auto; }
-  pre code { border: 0; padding: 0; }
-  .diagram { border: 1px solid #c8ccd1; background: #f8f9fa; padding: 12px; margin: 12px 0; overflow: auto; text-align: center; clear: both; }
-  .notice { border: 1px solid #a2a9b1; border-left: 8px solid #f28500; background: #f8f9fa; padding: 8px 14px; margin: 12px 0; }
+  article table:not(.infobox) { border-collapse: collapse; background: var(--box); margin: 12px 0; display: block; overflow: auto; }
+  article table:not(.infobox) th, article table:not(.infobox) td { border: 1px solid var(--line); padding: 4px 10px; }
+  article table:not(.infobox) th { background: var(--faint); }
+  code { font-family: Menlo, Consolas, monospace; font-size: 12.5px; }
+  :not(pre) > code { background: var(--box); border: 1px solid var(--faint); border-radius: 2px; padding: 0 3px; }
+  pre, pre[class*="language-"] { background: #f8f9fa; color: #202122; border: 1px solid #eaecf0; padding: 12px; margin: 12px 0; overflow: auto; }
+  pre code, pre code[class*="language-"] { font-size: 12.5px; }
+  .diagram { position: relative; border: 1px solid #c8ccd1; background: #f8f9fa; padding: 12px; margin: 12px 0; overflow: auto; text-align: center; clear: both; cursor: zoom-in; }
+  .diagram button { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; color: #202122; background: #fff; }
+  dialog { width: 96vw; height: 92vh; max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); background: #fff; }
+  dialog button { position: absolute; top: 8px; right: 8px; z-index: 1; color: #202122; background: #f8f9fa; }
+  #zoomed, #zoomed svg { width: 100%; height: 100%; max-width: none !important; cursor: grab; }
+  .source { display: flex; background: #f8f9fa; color: #202122; border: 1px solid #eaecf0; overflow: auto; }
+  .source pre { margin: 0; border: 0; background: none; padding: 8px 12px; overflow: visible; font: 12.5px/20px Menlo, Consolas, monospace; }
+  .source pre code { font: inherit !important; line-height: 20px !important; }
+  .source .numbers { color: #72777d; text-align: right; user-select: none; border-right: 1px solid #c8ccd1; position: sticky; left: 0; background: #f8f9fa; }
+  .source .numbers span { display: block; }
+  .source .numbers span.cited { background: #fef6e7; color: #202122; font-weight: 700; box-shadow: inset 4px 0 #fc3; }
+  .source .text { position: relative; flex: 1; }
+  .source .mark { position: absolute; left: 0; right: 0; background: rgba(255, 204, 51, .22); pointer-events: none; }
+  .notice { border: 1px solid var(--line); border-left: 8px solid #f28500; background: var(--box); padding: 8px 14px; margin: 12px 0; }
   .notice.error { border-left-color: #b32424; }
-  .bar { height: 8px; background: #eaecf0; margin-top: 8px; }
+  .bar { height: 8px; background: var(--faint); margin-top: 8px; }
   .bar span { display: block; height: 100%; background: #36c; }
-  @media (max-width: 800px) { .layout { flex-direction: column; } nav { position: static; width: 100%; } .infobox { float: none; width: 100%; margin: 0 0 16px; } }
+  @media (max-width: 800px) { .layout { flex-direction: column; } nav { position: static; width: 100%; max-height: none; } .infobox { float: none; width: 100%; margin: 0 0 16px; } }
 </style>
 </head>
 <body>
 <header>
-  <a class="wordmark" href="#">DeepWiki<small>The code encyclopedia</small></a>
-  <form id="form">
-    <input id="path" placeholder="Folder to index, e.g. /Users/me/project or C:\code\project" required>
-    <button id="go">Generate wiki</button>
-  </form>
+  <div class="wrap">
+    <a class="wordmark" href="#">DeepWiki<small>The code encyclopedia</small></a>
+    <form id="form">
+      <div class="search">
+        <input id="path" placeholder="Folder to index, e.g. /Users/me/project or C:\code\project" required>
+        <button id="go">Generate wiki</button>
+      </div>
+      <details>
+        <summary>Options</summary>
+        <div class="options">
+          <label>Wiki type <select id="type"><option value="">Concise</option><option value="1">Comprehensive</option></select></label>
+          <label>Language <select id="language"></select></label>
+          <label>Provider <select id="provider"></select></label>
+          <label>Model <input id="model" list="models"><datalist id="models"></datalist></label>
+          <label>Excluded folders (one per line) <textarea id="excluded_dirs" rows="2"></textarea></label>
+          <label>Excluded files <textarea id="excluded_files" rows="2"></textarea></label>
+          <label>Only these folders <textarea id="included_dirs" rows="2"></textarea></label>
+          <label>Only these files <textarea id="included_files" rows="2"></textarea></label>
+        </div>
+        <div class="tagline">Folder filters apply when a folder is first indexed.</div>
+      </details>
+    </form>
+    <button id="theme" title="Light or dark">◐</button>
+  </div>
 </header>
-<div class="layout">
+<div class="layout wrap">
   <nav id="nav"></nav>
   <main id="main"></main>
 </div>
+<dialog id="zoom"><button id="zoom-close">Close</button><div id="zoomed"></div></dialog>
 
+<script>window.Prism = { manual: true };</script>
+<script src="vendor/prism.bundle.js"></script>
 <script src="vendor/marked.umd.js"></script>
 <script src="vendor/purify.min.js"></script>
 <script src="vendor/mermaid.min.js"></script>
+<script src="vendor/svg-pan-zoom.min.js"></script>
+<script src="links.js"></script>
 <script>
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", suppressErrorRendering: true });
 
+const { slug, linkCitations } = wikiLinks;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-let settings = { provider: "", model: "" };
-let wiki = null;      // { name, data } of the wiki on screen
+const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript",
+  h: "c", cc: "cpp", cs: "csharp", rs: "rust", rb: "ruby", sh: "bash", yml: "yaml", md: "markdown", html: "markup", xml: "markup", kt: "kotlin" };
+let providers = [];
+let wiki = null;      // { key, data } of the wiki on screen
 let generating = null;
 let diagramCount = 0;
 
 const link = (params) => "#" + new URLSearchParams(params);
-const cacheQuery = (name) => new URLSearchParams({ owner: "local", repo: name, repo_type: "local", language: "en" });
+const cacheQuery = (repo, lang) => new URLSearchParams({ owner: "local", repo, repo_type: "local", language: lang });
+const folderOf = (data, repo) => data.repo?.repoUrl || repo;
 
 async function api(url, options) {
   const res = await fetch(url, options);
@@ -93,30 +144,50 @@ function show(title, html, sidebar = "") {
 }
 const fail = (error) => show("Something went wrong", `<div class="notice error">${esc(error.message || error)}</div>`);
 
+// Destructive actions need two clicks, so a stray one does nothing.
+function armed(element, label) {
+  if (element.dataset.armed) return true;
+  element.dataset.armed = "yes";
+  element.textContent = label;
+  return false;
+}
+
 async function showHome() {
   const tasks = await api("/wiki/tasks?status=completed");
-  const items = tasks.filter((t) => t.repo_type === "local" && t.language === "en")
-    .map((t) => `<li><a href="${link({ repo: t.repo })}">${esc(t.repo)}</a></li>`).join("");
+  const local = tasks.filter((t) => t.repo_type === "local");
+  const items = local.map((t) => `<li><a href="${link({ repo: t.repo, lang: t.language })}">${esc(t.repo)}</a>
+      (${esc(t.language)}, ${new Date(t.submitted_at).toLocaleString()}) · <a data-repo="${esc(t.repo)}" data-lang="${esc(t.language)}">delete</a></li>`).join("");
   show("Main Page", `<div class="tagline">Welcome to DeepWiki</div>
     <article><p>Enter the full path of a folder above. DeepWiki indexes that folder and writes an article for each topic in it.</p>
     <h2>Indexed folders</h2>${items ? `<ul>${items}</ul>` : "<p>None yet.</p>"}</article>`);
+  $("main").querySelectorAll("a[data-repo]").forEach((a) => (a.onclick = async () => {
+    if (!armed(a, "click again to delete")) return;
+    try {
+      await api(`/api/wiki_cache?${cacheQuery(a.dataset.repo, a.dataset.lang)}`, { method: "DELETE" });
+      wiki = null;
+      await showHome();
+    } catch (error) { fail(error); }
+  }));
 }
 
-async function generate(path) {
+async function generate(path, lang = $("language").value) {
   path = path.trim().replace(/(?<=.)[\\/]+$/, "");
-  const name = path.split(/[\\/]/).filter(Boolean).pop();
-  if (!name) return fail("Enter the full path of a folder.");
+  const repo = path.split(/[\\/]/).filter(Boolean).pop();
+  if (!repo) return fail("Enter the full path of a folder.");
+  const body = { repo_url: path, type: "local", owner: "local", repo, comprehensive: !!$("type").value,
+    language: lang, provider: $("provider").value, model: $("model").value };
+  for (const id of ["excluded_dirs", "excluded_files", "included_dirs", "included_files"]) {
+    if ($(id).value.trim()) body[id] = $(id).value.trim();
+  }
   $("go").disabled = true;
-  generating = name;
+  generating = repo;
   try {
-    const task = await api("/wiki/tasks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo_url: path, type: "local", owner: "local", repo: name, comprehensive: false, language: "en", ...settings }),
-    });
+    const task = await api("/wiki/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     if (!task.from_cache) await follow(task.task_id);
     wiki = null;
-    if (location.hash === link({ repo: name })) await route(); else location.hash = link({ repo: name });
+    generating = null;
+    const target = link({ repo, lang, ...(task.from_cache && { cached: 1 }) });
+    if (location.hash === target) await route(); else location.hash = target;
   } catch (error) {
     fail(error);
   } finally {
@@ -142,111 +213,219 @@ async function follow(taskId) {
 
 async function route() {
   if (generating) return;
+  if ($("zoom").open) $("zoom").close();
   const hash = new URLSearchParams(location.hash.slice(1));
-  const name = hash.get("repo");
+  const repo = hash.get("repo");
+  const lang = hash.get("lang") || "en";
   try {
-    if (!name) return await showHome();
-    if (wiki?.name !== name) {
-      const data = await api(`/api/wiki_cache?${cacheQuery(name)}`);
-      if (!data) return fail(`There is no wiki for "${name}" yet.`);
-      wiki = { name, data };
+    if (!repo) return await showHome();
+    if (wiki?.key !== `${repo}/${lang}`) {
+      const data = await api(`/api/wiki_cache?${cacheQuery(repo, lang)}`);
+      if (!data) return fail(`There is no wiki for "${repo}" yet.`);
+      wiki = { key: `${repo}/${lang}`, data };
     }
-    await showArticle(hash);
+    await (hash.get("file") ? showFile(hash, repo, lang) : showArticle(hash, repo, lang));
   } catch (error) {
     fail(error);
   }
 }
 
-async function showArticle(hash) {
-  const { name, data } = wiki;
+function articleList(data, repo, lang, currentId) {
+  const { pages, sections, rootSections } = data.wiki_structure;
+  const byId = Object.fromEntries(pages.map((p) => [p.id, p]));
+  const item = (p) => `<li class="${p.id === currentId ? "current" : ""}"><a href="${link({ repo, lang, page: p.id })}">${esc(p.title)}</a></li>`;
+  const listed = new Set();
+  const section = (id) => {
+    const s = (sections || []).find((x) => x.id === id);
+    if (!s) return "";
+    const own = s.pages.filter((p) => byId[p]).map((p) => (listed.add(p), item(byId[p]))).join("");
+    return `<li><b>${esc(s.title)}</b><ul>${own}${(s.subsections || []).map(section).join("")}</ul></li>`;
+  };
+  const tree = (rootSections || []).map(section).join("");
+  return `<h2>Articles</h2><ul>${tree}${pages.filter((p) => !listed.has(p.id)).map(item).join("")}</ul>`;
+}
+
+async function showArticle(hash, repo, lang) {
+  const { data } = wiki;
   const pages = data.wiki_structure.pages;
   const page = data.generated_pages[hash.get("page")] || data.generated_pages[pages[0].id];
   const source = hash.get("view") === "source";
-  // The page title is already shown, so drop the heading the model repeats at the top.
+  const here = { repo, lang, page: page.id };
+  const files = pages.flatMap((p) => p.filePaths);
+  // The title is already shown, and the sources are in the infobox.
   const body = page.content.replace(/<details>[\s\S]*?<\/details>/, "").trim().replace(/^#{1,2} .*(\n|$)/, "").trim();
-  const folder = data.repo?.repoUrl || name;
-  const here = { repo: name, page: page.id };
 
   const infobox = `<table class="infobox"><caption>${esc(data.wiki_structure.title)}</caption>
-    <tr><th>Folder</th><td>${esc(folder)}</td></tr>
+    <tr><th>Folder</th><td>${esc(folderOf(data, repo))}</td></tr>
     <tr><th>Articles</th><td>${pages.length}</td></tr>
     <tr><th>Model</th><td>${esc(data.model)}</td></tr>
-    <tr><th>Sources</th><td>${page.filePaths.map((f) => `<code>${esc(f.replace(/^\//, ""))}</code>`).join("<br>")}</td></tr></table>`;
-
+    <tr><th>Sources</th><td>${page.filePaths.map((f) => {
+      const file = f.replace(/^[\\/]+/, "");
+      return `<a href="${link({ repo, lang, file })}">${esc(file)}</a>`;
+    }).join("<br>")}</td></tr></table>`;
   const related = page.relatedPages.filter((id) => data.generated_pages[id])
-    .map((id) => `<li><a href="${link({ repo: name, page: id })}">${esc(data.generated_pages[id].title)}</a></li>`).join("");
+    .map((id) => `<li><a href="${link({ repo, lang, page: id })}">${esc(data.generated_pages[id].title)}</a></li>`).join("");
 
   let content;
-  if (source) content = `<pre><code>${esc(page.content)}</code></pre>`;
+  if (source) content = `<pre><code class="language-markdown">${esc(page.content)}</code></pre>`;
   else if (!body) content = `<div class="notice">The model returned an empty article. Use <b>Regenerate</b> to try again.</div>`;
-  else content = DOMPurify.sanitize(marked.parse(body), { FORBID_TAGS: ["img", "style", "form", "input"] });
+  else content = DOMPurify.sanitize(marked.parse(linkCitations(body, files, { repo, lang })), { FORBID_TAGS: ["img", "style", "form", "input"] });
 
   show(page.title, `
     <div class="tabs">
       <a class="${source ? "" : "on"}" href="${link(here)}">Read</a>
       <a class="${source ? "on" : ""}" href="${link({ ...here, view: "source" })}">View source</a>
-      <a class="right" id="regenerate">Regenerate</a>
+      <a class="right" id="copy">Copy link</a>
+      <a data-export="markdown">Export Markdown</a>
+      <a data-export="json">Export JSON</a>
+      <a id="regenerate">Regenerate</a>
     </div>
-    <div class="tagline">From DeepWiki, the encyclopedia of ${esc(name)}</div>
+    <div class="tagline">From DeepWiki, the encyclopedia of ${esc(repo)}</div>
+    ${hash.get("cached") ? `<div class="notice">This folder already had a wiki, so it was opened. Use <b>Regenerate</b> to apply new options.</div>` : ""}
     <article>${source ? "" : infobox}${content}${related && !source ? `<h2>See also</h2><ul>${related}</ul>` : ""}</article>`);
 
   const article = $("main").querySelector("article");
-  // Citations into a local folder are bare paths with nowhere to go: show them as text.
+  const headings = source ? [] : [...article.querySelectorAll("h2, h3, h4")];
+  const used = new Map();
+  for (const heading of headings) {
+    const base = slug(heading.textContent);
+    const n = used.get(base) || 0;
+    used.set(base, n + 1);
+    heading.id = n ? `${base}-${n}` : base;
+  }
+
+  // Scroll to a section and put it in the address, so the link can be copied.
+  const goTo = (id) => {
+    history.replaceState(null, "", link({ ...here, section: id }));
+    $(id).scrollIntoView();
+  };
+
+  // Links the model wrote: in-page anchors, other articles, or dead relative paths.
   article.querySelectorAll("a[href]").forEach((a) => {
-    if (!/^(https?:|#)/.test(a.getAttribute("href"))) a.replaceWith(...a.childNodes);
+    const href = a.getAttribute("href");
+    if (href.startsWith("#repo=")) return;
+    if (/^https?:/.test(href)) { a.target = "_blank"; a.rel = "noopener noreferrer"; return; }
+    const wanted = slug(decodeURIComponent(href.replace(/^.*#/, "")).replace(/-/g, " "));
+    const heading = headings.find((h) => h.id === wanted);
+    const other = pages.find((p) => p.id === href.replace(/^#/, "") || slug(p.title) === wanted);
+    if (href.startsWith("#") && heading) a.onclick = (event) => { event.preventDefault(); goTo(heading.id); };
+    else if (other) a.href = link({ repo, lang, page: other.id });
+    else a.replaceWith(...a.childNodes);
   });
 
-  const headings = source ? [] : [...article.querySelectorAll("h2, h3")];
-  const contents = headings.map((h, i) => {
-    h.id = `section-${i}`;
-    return `<li class="${h.tagName === "H3" ? "sub" : ""}"><a data-section="${h.id}">${esc(h.textContent)}</a></li>`;
-  }).join("");
-  const articles = pages.map((p) =>
-    `<li class="${p.id === page.id ? "current" : ""}"><a href="${link({ repo: name, page: p.id })}">${esc(p.title)}</a></li>`).join("");
-  $("nav").innerHTML = `${contents ? `<h2>Contents</h2><ul>${contents}</ul>` : ""}<h2>Articles</h2><ul>${articles}</ul>`;
-  $("nav").querySelectorAll("[data-section]").forEach((a) => (a.onclick = () => $(a.dataset.section).scrollIntoView()));
-  $("regenerate").onclick = regenerate;
+  const contents = headings.filter((h) => h.tagName !== "H4")
+    .map((h) => `<li class="${h.tagName === "H3" ? "sub" : ""}"><a data-section="${esc(h.id)}">${esc(h.textContent)}</a></li>`).join("");
+  $("nav").innerHTML = `${contents ? `<h2>Contents</h2><ul>${contents}</ul>` : ""}${articleList(data, repo, lang, page.id)}`;
+  $("nav").querySelectorAll("[data-section]").forEach((a) => (a.onclick = () => goTo(a.dataset.section)));
+
+  $("copy").onclick = async () => {
+    await navigator.clipboard.writeText(location.href);
+    $("copy").textContent = "Link copied";
+  };
+  $("main").querySelectorAll("[data-export]").forEach((a) => (a.onclick = () => exportWiki(a.dataset.export, data, repo).catch(fail)));
+  $("regenerate").onclick = async () => {
+    if (!armed($("regenerate"), "Click again to replace this wiki")) return;
+    try {
+      await api(`/api/wiki_cache?${cacheQuery(repo, lang)}`, { method: "DELETE" });
+      wiki = null;
+      await generate(folderOf(data, repo), lang);
+    } catch (error) { fail(error); }
+  };
   window.scrollTo(0, 0);
 
-  for (const code of article.querySelectorAll("pre code.language-mermaid")) {
-    const box = document.createElement("div");
-    box.className = "diagram";
-    try {
-      box.innerHTML = (await mermaid.render(`diagram-${diagramCount++}`, code.textContent)).svg;
-      code.parentElement.replaceWith(box);
-    } catch {
-      box.textContent = "This diagram has a syntax error, so its source is shown instead.";
-      code.parentElement.before(box);
-    }
+  for (const code of article.querySelectorAll("pre code")) {
+    if (!code.classList.contains("language-mermaid")) { Prism.highlightElement(code); continue; }
+    await drawDiagram(code);
   }
+  if (hash.get("section")) $(hash.get("section"))?.scrollIntoView();
 }
 
-async function regenerate() {
-  const link_ = $("regenerate");
-  // Two clicks, so a stray one does not throw the wiki away.
-  if (!link_.dataset.armed) {
-    link_.dataset.armed = "yes";
-    link_.textContent = "Click again to replace this wiki";
-    return;
-  }
-  const { name, data } = wiki;
+async function drawDiagram(code) {
+  const text = code.textContent;
+  const box = document.createElement("div");
+  box.className = "diagram";
   try {
-    await api(`/api/wiki_cache?${cacheQuery(name)}`, { method: "DELETE" });
-    wiki = null;
-    await generate(data.repo?.repoUrl || name);
-  } catch (error) {
-    fail(error);
+    box.innerHTML = (await mermaid.render(`diagram-${diagramCount++}`, text)).svg + "<button>Zoom</button>";
+    box.onclick = () => zoom(text);
+    code.parentElement.replaceWith(box);
+  } catch {
+    box.style.cursor = "auto";
+    box.textContent = "This diagram has a syntax error, so its source is shown instead.";
+    code.parentElement.before(box);
   }
 }
 
+async function zoom(text) {
+  $("zoomed").innerHTML = (await mermaid.render(`diagram-${diagramCount++}`, text)).svg;
+  $("zoom").showModal();
+  const svg = $("zoomed").querySelector("svg");
+  const panZoom = svgPanZoom(svg, { controlIconsEnabled: true, fit: true, center: true, minZoom: 0.2, maxZoom: 20, zoomScaleSensitivity: 0.3 });
+  $("zoom").onclose = () => { panZoom.destroy(); $("zoomed").innerHTML = ""; };
+}
+
+async function showFile(hash, repo, lang) {
+  const { data } = wiki;
+  const file = hash.get("file");
+  const query = new URLSearchParams({ repo_url: folderOf(data, repo), type: "local", file_path: file });
+  const { content } = await api(`/codemap/file?${query}`);
+  const count = content.replace(/\n$/, "").split("\n").length;
+  const [start, end = start] = (hash.get("lines") || "").split("-").map(Number).filter(Boolean);
+  const extension = file.split(".").pop().toLowerCase();
+  const language = /(^|\/)Dockerfile/.test(file) ? "docker" : EXTENSIONS[extension] || extension;
+  const numbers = Array.from({ length: count }, (_, i) =>
+    `<span class="${start && i + 1 >= start && i + 1 <= end ? "cited" : ""}">${i + 1}</span>`).join("");
+
+  show(file, `
+    <div class="tabs"><a onclick="history.back()">← Back</a><a class="on">Source file</a></div>
+    <div class="tagline">${esc(folderOf(data, repo))}</div>
+    <div class="source">
+      <pre class="numbers">${numbers}</pre>
+      <div class="text">${start ? `<div class="mark" style="top:${8 + (start - 1) * 20}px;height:${(end - start + 1) * 20}px"></div>` : ""}<pre><code class="language-${esc(language)}">${esc(content)}</code></pre></div>
+    </div>`, articleList(data, repo, lang));
+  Prism.highlightElement($("main").querySelector("code"));
+  window.scrollTo(0, 0);
+  if (start) $("main").querySelector(".cited")?.scrollIntoView({ block: "center" });
+}
+
+async function exportWiki(format, data, repo) {
+  const res = await fetch("/export/wiki", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repo_url: folderOf(data, repo), format, pages: data.wiki_structure.pages.map((p) => data.generated_pages[p.id] || p) }) });
+  if (!res.ok) throw new Error(`Export failed: ${res.status}`);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = `${repo}_wiki.${format === "markdown" ? "md" : "json"}`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function fillModels() {
+  const models = providers.find((p) => p.id === $("provider").value).models;
+  $("models").innerHTML = models.map((m) => `<option value="${esc(m.id)}">`).join("");
+  $("model").value = models[0].id;
+}
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem("deepwiki-theme", theme);
+}
+
+setTheme(localStorage.getItem("deepwiki-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+$("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+$("zoom-close").onclick = () => $("zoom").close();
 $("form").onsubmit = (event) => { event.preventDefault(); generate($("path").value); };
+$("provider").onchange = fillModels;
 window.onhashchange = route;
 
 (async () => {
   try {
-    const config = await api("/models/config");
-    const provider = config.providers.find((p) => p.id === config.defaultProvider);
-    settings = { provider: config.defaultProvider, model: provider.models[0].id };
+    const [config, languages] = await Promise.all([api("/models/config"), api("/lang/config")]);
+    providers = config.providers;
+    $("provider").innerHTML = providers.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+    $("provider").value = config.defaultProvider;
+    fillModels();
+    $("language").innerHTML = Object.entries(languages.supported_languages)
+      .map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join("");
+    $("language").value = languages.default;
   } catch (error) {
     return fail(error);
   }
