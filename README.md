@@ -1,58 +1,94 @@
-# DeepWiki-Open (Grok-Wiki)
+# DeepWiki
 
-<img width="1536" height="1024" alt="grok-wiki" src="https://github.com/user-attachments/assets/1f569784-d1c8-479d-9a99-d3ef4ad3ec84" />
+Give it a folder on your computer and it writes a wiki about the code in it, with diagrams and links to the source files.
 
-**DeepWiki** is my own implementation attempt of DeepWiki, automatically creates beautiful, interactive wikis for any GitHub, GitLab, or BitBucket repository! Just enter a repo name, and DeepWiki will:
+- The web page is served by the Python server. Node.js is not needed.
+- Code is indexed on your machine. No embedding service is needed, and the model is in this repository.
+- Articles are written by a language model behind an OpenAI-compatible endpoint. You provide that.
 
-1. Analyze the code structure
-2. Generate comprehensive documentation
-3. Create visual diagrams to explain how everything works
-4. Organize it all into an easy-to-navigate wiki
-5. Generate codemap for code-centric guided tours
+## What you need
 
-[!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://buymeacoffee.com/sheing)
-[![Tip in Crypto](https://tip.md/badge.svg)](https://tip.md/sng-asyncfunc)
-[![Twitter/X](https://img.shields.io/badge/Twitter-1DA1F2?style=for-the-badge&logo=twitter&logoColor=white)](https://x.com/sashimikun_void)
-[![Discord](https://img.shields.io/badge/Discord-7289DA?style=for-the-badge&logo=discord&logoColor=white)](https://discord.com/invite/VQMBGR8u5v)
+| | Mac | Windows (64-bit) |
+|---|---|---|
+| Git | yes | yes |
+| Python 3.12 | `brew install python@3.12` or python.org | python.org |
+| Visual C++ Redistributable | no | only if ONNX Runtime fails to load |
+| An OpenAI-compatible chat endpoint, its API key and a model name | yes | yes |
 
-[English](./README.md) | [简体中文](./README.zh.md) | [繁體中文](./README.zh-tw.md) | [日本語](./README.ja.md) | [Español](./README.es.md) | [한국어](./README.kr.md) | [Tiếng Việt](./README.vi.md) | [Português Brasileiro](./README.pt-br.md) | [Français](./README.fr.md) | [Русский](./README.ru.md)
+You also need access to a Python package source (PyPI or an internal mirror) for the install step.
 
-## Deepwiki-Open 2.0 (Grok Wiki is now live)
+## Install
 
-- **Download at** https://grok-wiki.com
+Get the code, then run the commands for your system from the project folder.
 
-
-
-https://github.com/user-attachments/assets/48d1e60a-eb91-4c05-a5a8-3624ffb79fb1
-
-
-
-## ☸️ Kubernetes (Helm)
-
-A Helm chart lives in [`charts/deepwiki-open`](charts/deepwiki-open). It runs the published `ghcr.io/asyncfuncai/deepwiki-open` image, reads provider keys from a Secret and keeps `~/.adalflow` on a PersistentVolumeClaim:
-
-```bash
-kubectl create namespace deepwiki
-kubectl -n deepwiki create secret generic deepwiki-keys \
-  --from-literal=GOOGLE_API_KEY=... --from-literal=OPENAI_API_KEY=...
-helm upgrade --install deepwiki ./charts/deepwiki-open -n deepwiki \
-  --set secret.existingSecret=deepwiki-keys
-kubectl -n deepwiki port-forward svc/deepwiki-deepwiki-open 3000:3000 8001:8001
+```
+git clone https://github.com/kunalbalajeejha/deepwiki-open.git
+cd deepwiki-open
+git checkout feature/local-llm-endpoint
 ```
 
-See the [chart README](charts/deepwiki-open/README.md) for Ingress, Gateway API and all values.
+### Mac
 
-## 🤝 Contributing
+```bash
+python3.12 -m venv api/.venv
+source api/.venv/bin/activate
+pip install poetry==2.0.1
+cd api
+poetry install --only main
+cd ..
+```
 
-Contributions are welcome! Feel free to:
-- Open issues for bugs or feature requests
-- Submit pull requests to improve the code
-- Share your feedback and ideas
+### Windows (Command Prompt)
 
-## 📄 License
+```bat
+py -3.12 -m venv api\.venv
+api\.venv\Scripts\activate
+pip install poetry==2.0.1
+cd api
+poetry install --only main
+cd ..
+```
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+In PowerShell the same commands work. If activation is blocked, run `Set-ExecutionPolicy -Scope Process RemoteSigned` first.
 
-## ⭐ Star History
+## Configure (both systems)
 
-[![Star History Chart](https://api.star-history.com/svg?repos=AsyncFuncAI/deepwiki-open&type=Date)](https://star-history.com/#AsyncFuncAI/deepwiki-open&Date)
+Create a file named `.env` in the project folder:
+
+```
+LITELLM_BASE_URL=https://your-llm-endpoint/v1
+LITELLM_API_KEY=your-key
+DEEPWIKI_EMBEDDER_TYPE=openai
+DEEPWIKI_CONFIG_DIR=api/config/openrouter
+TIKTOKEN_CACHE_DIR=api/models/tiktoken
+```
+
+- `LITELLM_API_KEY` must not be empty. If your endpoint needs no key, put any value.
+- `DEEPWIKI_EMBEDDER_TYPE=openai` is only the name of the config slot. Embeddings still run locally.
+- Set your model name in `api/config/openrouter/generator.json`: replace `openrouter/free` in both places.
+
+## Run (both systems)
+
+With the virtual environment active, from the project folder:
+
+```
+python -m uvicorn api.main:app --port 8001
+```
+
+Open http://127.0.0.1:8001/ui/ and enter the full path of a folder, for example `/Users/you/project` or `C:\code\project`.
+
+Indexes and wikis are saved in `.adalflow` in your home folder. Delete a folder's file in `.adalflow/repo/databases` to index it again after its code changes.
+
+## How indexing works
+
+[FastEmbed](https://github.com/qdrant/fastembed) turns the code into vectors using ONNX Runtime on the CPU. ONNX is the format of the model file, and ONNX Runtime is the library that runs it. Both come with the install step.
+
+The model is stored in three parts to fit GitHub's file size limit. They are joined automatically the first time it is used.
+
+## Licenses
+
+The project is under the MIT License, see [LICENSE](LICENSE). Bundled files:
+
+- `api/models/jina-embeddings-v2-small-en`: [ONNX export](https://huggingface.co/Xenova/jina-embeddings-v2-small-en) of Jina AI's jina-embeddings-v2-small-en (Apache-2.0).
+- `api/models/tiktoken`: the `cl100k_base` token table from OpenAI's tiktoken (MIT).
+- `api/static/vendor`: browser libraries, each with its license file beside it.
