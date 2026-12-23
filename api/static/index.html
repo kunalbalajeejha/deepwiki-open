@@ -75,6 +75,10 @@
   .ask .row button { margin-left: auto; }
   .question { font-weight: 700; font-size: 16px; margin: 24px 0 4px; padding: 8px 12px; background: var(--box); border-left: 4px solid var(--link); white-space: pre-wrap; }
   .stage > summary { font-size: 13px; margin: 8px 0; }
+  .step { border: 1px solid var(--faint); background: var(--box); padding: 8px 12px; margin: 10px 0; }
+  .step header { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; }
+  .step header a { margin-left: auto; font-family: Menlo, Consolas, monospace; font-size: 12px; }
+  .step pre { margin: 8px 0 0; }
   .bar { height: 8px; background: var(--faint); margin-top: 8px; }
   .bar span { display: block; height: 100%; background: #36c; }
   @media (max-width: 800px) { .layout { flex-direction: column; } nav { position: static; width: 100%; max-height: none; } .infobox { float: none; width: 100%; margin: 0 0 16px; } }
@@ -121,11 +125,13 @@
 <script src="vendor/svg-pan-zoom.min.js"></script>
 <script src="links.js"></script>
 <script src="chat.js"></script>
+<script src="codemap.js"></script>
 <script>
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", suppressErrorRendering: true });
 
 const { slug, linkCitations } = wikiLinks;
 const { answer } = wikiChat;
+const { follow: followCodemap, linkSteps } = wikiCodemap;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript",
@@ -133,7 +139,9 @@ const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "ja
 let providers = [];
 let wiki = null;      // { key, data } of the wiki on screen
 let generating = null;
-const chats = {};     // by wiki: { turns, running: AbortController | null, files }
+const chats = {};     // by wiki: { turns, running: AbortController | null }
+const codemaps = {};  // by wiki: { question, result, error, phase, running }
+const sourceFiles = {}; // by wiki: paths that answers may name
 let diagramCount = 0;
 
 const link = (params) => "#" + new URLSearchParams(params);
@@ -237,6 +245,7 @@ async function route() {
     }
     if (hash.get("file")) await showFile(hash, repo, lang);
     else if (hash.get("view") === "ask") await showAsk(repo, lang);
+    else if (hash.get("view") === "codemap") await showCodemap(repo, lang);
     else await showArticle(hash, repo, lang);
   } catch (error) {
     fail(error);
@@ -255,7 +264,7 @@ function articleList(data, repo, lang, currentId) {
     return `<li><b>${esc(s.title)}</b><ul>${own}${(s.subsections || []).map(section).join("")}</ul></li>`;
   };
   const tree = (rootSections || []).map(section).join("");
-  return `<h2>Articles</h2><ul><li><a href="${link({ repo, lang, view: "ask" })}">Ask a question</a></li>${tree}${pages.filter((p) => !listed.has(p.id)).map(item).join("")}</ul>`;
+  return `<h2>Articles</h2><ul><li><a href="${link({ repo, lang, view: "ask" })}">Ask a question</a></li><li><a href="${link({ repo, lang, view: "codemap" })}">Make a codemap</a></li>${tree}${pages.filter((p) => !listed.has(p.id)).map(item).join("")}</ul>`;
 }
 
 async function showArticle(hash, repo, lang) {
@@ -289,6 +298,7 @@ async function showArticle(hash, repo, lang) {
       <a class="${source ? "" : "on"}" href="${link(here)}">Read</a>
       <a class="${source ? "on" : ""}" href="${link({ ...here, view: "source" })}">View source</a>
       <a href="${link({ repo, lang, view: "ask" })}">Ask</a>
+      <a href="${link({ repo, lang, view: "codemap" })}">Codemap</a>
       <a class="right" id="copy">Copy link</a>
       <a data-export="markdown">Export Markdown</a>
       <a data-export="json">Export JSON</a>
@@ -405,9 +415,138 @@ async function showFile(hash, repo, lang) {
   if (start) $("main").querySelector(".cited")?.scrollIntoView({ block: "center" });
 }
 
+// Answers may name any file in the folder, not only those the articles use.
+async function loadFiles(data, key) {
+  if (sourceFiles[key]?.complete) return;
+  const paths = data.wiki_structure.pages.flatMap((p) => p.filePaths);
+  sourceFiles[key] = { paths };
+  const query = new URLSearchParams({ path: folderOf(data, key) });
+  const tree = await api(`/local_repo/structure?${query}`).catch(() => null);
+  if (tree) sourceFiles[key] = { paths: [...new Set([...paths, ...tree.file_tree.split("\n").filter(Boolean)])], complete: true };
+}
+
+// Tidy the links in model-written text. Models often name a file in code style
+// instead of citing it, so those are linked too.
+function linkFiles(box, repo, lang) {
+  const paths = [...new Set(sourceFiles[`${repo}/${lang}`].paths.map((f) => f.replace(/^[\\/]+/, "")))];
+  box.querySelectorAll("a[href]").forEach((a) => {
+    const href = a.getAttribute("href");
+    if (href.startsWith("#repo=")) return;
+    if (href.startsWith("#step-")) a.onclick = (event) => { event.preventDefault(); $(href.slice(1))?.scrollIntoView(); };
+    else if (/^https?:/.test(href)) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    else a.replaceWith(...a.childNodes);
+  });
+  box.querySelectorAll("code").forEach((code) => {
+    if (code.closest("pre, a")) return;
+    const matches = paths.filter((p) => p === code.textContent || p.endsWith(`/${code.textContent}`));
+    if (matches.length !== 1) return;
+    const a = document.createElement("a");
+    a.href = link({ repo, lang, file: matches[0] });
+    code.replaceWith(a);
+    a.append(code);
+  });
+}
+
+// What the Ask and Codemap requests both send.
+const requestFor = (data, repo, lang) => ({ repo_url: folderOf(data, repo), type: "local", language: lang,
+  provider: $("provider").value, model: $("model").value });
+
+async function post(url, body, signal) {
+  const res = await fetch(url, { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`${res.status}: ${(await res.json().catch(() => ({}))).detail || res.statusText}`);
+  return res.body.pipeThrough(new TextDecoderStream());
+}
+
+async function showCodemap(repo, lang) {
+  const { data, key } = wiki;
+  const map = (codemaps[key] ||= { question: "", running: null });
+  show(`Codemap of ${repo}`, `
+    <div class="tabs"><a href="${link({ repo, lang })}">Articles</a><a class="on">Codemap</a></div>
+    <form class="ask" id="codemap-form">
+      <textarea id="question" rows="2" placeholder="How does something work? e.g. How is a discount applied?" required>${esc(map.question)}</textarea>
+      <div class="row"><button id="make"></button></div>
+    </form>
+    <article id="codemap"></article>`, articleList(data, repo, lang));
+  $("codemap-form").onsubmit = (event) => {
+    event.preventDefault();
+    if (map.running) return map.running.abort();
+    makeCodemap(map, data, repo, lang, $("question").value.trim());
+  };
+  $("question").onkeydown = (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !map.running) {
+      event.preventDefault();
+      $("codemap-form").requestSubmit();
+    }
+  };
+  await loadFiles(data, key);
+  await drawCodemap(map, repo, lang);
+}
+
+async function makeCodemap(map, data, repo, lang, question) {
+  if (!question) return;
+  Object.assign(map, { question, result: null, error: null, phase: "analyzing", running: new AbortController() });
+  const { signal } = map.running;
+  drawCodemap(map, repo, lang);
+  try {
+    const stream = await post("/codemap/stream", { ...requestFor(data, repo, lang), question }, signal);
+    map.result = await followCodemap(stream, (phase) => { map.phase = phase; drawCodemap(map, repo, lang); });
+  } catch (error) {
+    map.error = signal.aborted ? "Stopped." : error.message;
+  }
+  map.running = null;
+  await drawCodemap(map, repo, lang);
+}
+
+const PHASES = { analyzing: "Reading the code", initial_codemap: "Mapping the steps", diagrams: "Writing guides and diagrams" };
+
+// Draw the codemap, if it is the one on screen.
+async function drawCodemap(map, repo, lang) {
+  const box = $("codemap");
+  if (!box || codemaps[`${repo}/${lang}`] !== map) return;
+  $("make").textContent = map.running ? "Stop" : "Make codemap";
+  if (map.running) {
+    const step = Object.keys(PHASES).indexOf(map.phase);
+    box.innerHTML = `<div class="notice">${esc(PHASES[map.phase])}… (step ${step + 1} of 3)<div class="bar"><span style="width:${(step + 0.5) * 33}%"></span></div></div>`;
+    return;
+  }
+  if (!map.result) {
+    box.innerHTML = map.error ? `<div class="notice error">${esc(map.error)}</div>` : "";
+    return;
+  }
+
+  const { codemap, degraded } = map.result;
+  const ids = codemap.sections.flatMap((s) => s.steps.map((step) => step.id));
+  const prose = (text) => render(linkSteps(text, ids), sourceFiles[`${repo}/${lang}`].paths, { repo, lang });
+  const citation = (cite) => {
+    if (!cite?.file_path) return "";
+    const file = cite.file_path.replace(/^[\\/]+/, "");
+    const lines = [...new Set([cite.start_line, cite.end_line].filter(Boolean))].join("-");
+    return `<a href="${link({ repo, lang, file, ...(lines && { lines }) })}">${esc(file)}${lines && ":" + lines}</a>`;
+  };
+  const stepCode = (step) => {
+    if (!step.code) return "";
+    const extension = (step.citation?.file_path || "").split(".").pop().toLowerCase();
+    return `<pre><code class="language-${esc(EXTENSIONS[extension] || extension)}">${esc(step.code)}</code></pre>`;
+  };
+
+  box.innerHTML = `<h2>${esc(codemap.title)}</h2>
+    ${degraded ? `<div class="notice">The model's guides and diagrams could not be read, so only the steps are shown.</div>` : ""}
+    ${prose(codemap.summary || "")}
+    ${codemap.sections.length ? "" : `<div class="notice">The model returned no steps. Try again, or ask a narrower question.</div>`}
+    ${codemap.sections.map((section) => `
+      <h2>${esc(section.id)}. ${esc(section.title)}</h2>
+      ${prose(section.guide || "")}
+      ${section.diagram ? `<pre><code class="language-mermaid">${esc(section.diagram)}</code></pre>` : ""}
+      ${section.steps.map((step) => `<div class="step" id="step-${esc(step.id)}">
+        <header><b>${esc(step.id)}</b> ${esc(step.label)} ${citation(step.citation)}</header>${stepCode(step)}</div>`).join("")}`).join("")}`;
+  linkFiles(box, repo, lang);
+  await decorate(box);
+}
+
 async function showAsk(repo, lang) {
   const { data, key } = wiki;
-  const chat = (chats[key] ||= { turns: [], running: null, files: data.wiki_structure.pages.flatMap((p) => p.filePaths) });
+  const chat = (chats[key] ||= { turns: [], running: null });
+  await loadFiles(data, key);
   show(`Ask about ${repo}`, `
     <div class="tabs"><a href="${link({ repo, lang })}">Articles</a><a class="on">Ask</a><a class="right" id="clear">New conversation</a></div>
     <article id="answers"></article>
@@ -436,23 +575,13 @@ async function showAsk(repo, lang) {
     showAsk(repo, lang);
   };
   await drawChat(chat, repo, lang);
-
-  // Citations may name any file in the folder, not only those the articles use.
-  if (!chat.listed) {
-    const query = new URLSearchParams({ path: folderOf(data, repo) });
-    const tree = await api(`/local_repo/structure?${query}`).catch(() => null);
-    if (tree) {
-      chat.files = [...new Set([...chat.files, ...tree.file_tree.split("\n").filter(Boolean)])];
-      chat.listed = true;
-    }
-  }
 }
 
 // Draw the conversation, if it is the one on screen.
 async function drawChat(chat, repo, lang) {
   const box = $("answers");
   if (!box || chats[`${repo}/${lang}`] !== chat) return;
-  const prose = (text) => render(text, chat.files, { repo, lang });
+  const prose = (text) => render(text, sourceFiles[`${repo}/${lang}`].paths, { repo, lang });
   box.innerHTML = chat.turns.map((turn, i) => {
     const live = chat.running && i === chat.turns.length - 1;
     const stages = turn.stages.map((text, n) => n < turn.stages.length - 1
@@ -462,22 +591,7 @@ async function drawChat(chat, repo, lang) {
       ${turn.error ? `<div class="notice error">${esc(turn.error)}</div>` : ""}`;
   }).join("");
   $("send").textContent = chat.running ? "Stop" : "Ask";
-  box.querySelectorAll("a[href]").forEach((a) => {
-    const href = a.getAttribute("href");
-    if (href.startsWith("#repo=")) return;
-    if (/^https?:/.test(href)) { a.target = "_blank"; a.rel = "noopener noreferrer"; } else a.replaceWith(...a.childNodes);
-  });
-  // Models often name a file in code style instead of citing it, so link those too.
-  const paths = [...new Set(chat.files.map((f) => f.replace(/^[\\/]+/, "")))];
-  box.querySelectorAll("code").forEach((code) => {
-    if (code.closest("pre, a")) return;
-    const matches = paths.filter((p) => p === code.textContent || p.endsWith(`/${code.textContent}`));
-    if (matches.length !== 1) return;
-    const a = document.createElement("a");
-    a.href = link({ repo, lang, file: matches[0] });
-    code.replaceWith(a);
-    a.append(code);
-  });
+  linkFiles(box, repo, lang);
   // Diagrams and colours wait for the full text.
   if (!chat.running) await decorate(box);
 }
@@ -497,11 +611,7 @@ async function ask(chat, data, repo, lang, question, deep) {
     setTimeout(() => { queued = false; if (chat.running) drawChat(chat, repo, lang); }, 150);
   };
   const send = async (body, onText) => {
-    const res = await fetch("/chat/completions/stream", { method: "POST", signal, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo_url: folderOf(data, repo), type: "local", language: lang,
-        provider: $("provider").value, model: $("model").value, ...body }) });
-    if (!res.ok) throw new Error(`${res.status}: ${(await res.json().catch(() => ({}))).detail || res.statusText}`);
-    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    const reader = (await post("/chat/completions/stream", { ...requestFor(data, repo, lang), ...body }, signal)).getReader();
     let text = "";
     for (;;) {
       const { done, value } = await reader.read();
