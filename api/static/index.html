@@ -79,6 +79,12 @@
   .step header { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; }
   .step header a { margin-left: auto; font-family: Menlo, Consolas, monospace; font-size: 12px; }
   .step pre { margin: 8px 0 0; }
+  .todo { list-style: none; padding-left: 0; }
+  .todo li { margin: 4px 0; }
+  .todo .waiting { color: var(--muted, #72777d); }
+  .todo .writing { font-weight: 700; }
+  .bar.busy span { width: 30% !important; animation: busy 1.4s ease-in-out infinite alternate; }
+  @keyframes busy { from { margin-left: 0; } to { margin-left: 70%; } }
   .bar { height: 8px; background: var(--faint); margin-top: 8px; }
   .bar span { display: block; height: 100%; background: #36c; }
   @media (max-width: 800px) { .layout { flex-direction: column; } nav { position: static; width: 100%; max-height: none; } .infobox { float: none; width: 100%; margin: 0 0 16px; } }
@@ -126,19 +132,21 @@
 <script src="links.js"></script>
 <script src="chat.js"></script>
 <script src="codemap.js"></script>
+<script src="progress.js"></script>
 <script>
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", suppressErrorRendering: true });
 
 const { slug, linkCitations } = wikiLinks;
 const { answer } = wikiChat;
 const { follow: followCodemap, linkSteps } = wikiCodemap;
+const { duration, remaining, pageState } = wikiProgress;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript",
   h: "c", cc: "cpp", cs: "csharp", rs: "rust", rb: "ruby", sh: "bash", yml: "yaml", md: "markdown", html: "markup", xml: "markup", kt: "kotlin" };
 let providers = [];
 let wiki = null;      // { key, data } of the wiki on screen
-let generating = null;
+const watched = {};   // by job: what has been seen, for the time estimate
 const chats = {};     // by wiki: { turns, running: AbortController | null }
 const codemaps = {};  // by wiki: { question, result, error, phase, running }
 const sourceFiles = {}; // by wiki: paths that answers may name
@@ -172,12 +180,14 @@ function armed(element, label) {
 }
 
 async function showHome() {
-  const tasks = await api("/wiki/tasks?status=completed");
+  const [tasks, active] = await Promise.all([api("/wiki/tasks?status=completed"), api("/wiki/tasks?status=active")]);
+  const running = active.map((t) => `<li><a href="${link({ task: t.id })}">${esc(t.repo)}</a> — ${esc(t.status.replaceAll("_", " "))}${t.pages_total ? `, ${t.pages_done} of ${t.pages_total} articles` : ""}</li>`).join("");
   const local = tasks.filter((t) => t.repo_type === "local");
   const items = local.map((t) => `<li><a href="${link({ repo: t.repo, lang: t.language })}">${esc(t.repo)}</a>
       (${esc(t.language)}, ${new Date(t.submitted_at).toLocaleString()}) · <a data-repo="${esc(t.repo)}" data-lang="${esc(t.language)}">delete</a></li>`).join("");
   show("Main Page", `<div class="tagline">Welcome to DeepWiki</div>
     <article><p>Enter the full path of a folder above. DeepWiki indexes that folder and writes an article for each topic in it.</p>
+    ${running && `<h2>In progress</h2><ul>${running}</ul>`}
     <h2>Indexed folders</h2>${items ? `<ul>${items}</ul>` : "<p>None yet.</p>"}</article>`);
   $("main").querySelectorAll("a[data-repo]").forEach((a) => (a.onclick = async () => {
     if (!armed(a, "click again to delete")) return;
@@ -199,44 +209,78 @@ async function generate(path, lang = $("language").value) {
     if ($(id).value.trim()) body[id] = $(id).value.trim();
   }
   $("go").disabled = true;
-  generating = repo;
   try {
     const task = await api("/wiki/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    if (!task.from_cache) await follow(task.task_id);
     wiki = null;
-    generating = null;
-    const target = link({ repo, lang, ...(task.from_cache && { cached: 1 }) });
+    const target = task.from_cache ? link({ repo, lang, cached: 1 }) : link({ task: task.task_id });
     if (location.hash === target) await route(); else location.hash = target;
   } catch (error) {
     fail(error);
   } finally {
-    generating = null;
     $("go").disabled = false;
   }
 }
 
-async function follow(taskId) {
-  for (;;) {
-    const res = await fetch(`/wiki/tasks/${encodeURIComponent(taskId)}`);
-    if (res.status === 404) return;
-    const task = await res.json();
-    if (task.status === "failed") throw new Error(task.error);
-    if (task.status === "completed") return;
-    const percent = task.pages_total ? Math.round((100 * task.pages_done) / task.pages_total) : 0;
-    show(`Writing ${task.repo}`, `<div class="notice">Status: ${esc(task.status.replaceAll("_", " "))}.
-      ${task.pages_total ? `${task.pages_done} of ${task.pages_total} articles written.` : ""}
-      <div class="bar"><span style="width:${percent}%"></span></div></div>`);
+const STAGES = [["indexing", "Reading and indexing the files"], ["determining_structure", "Planning the articles"], ["generating", "Writing the articles"]];
+
+// Show a job's progress for as long as its page is the one on screen. The job
+// runs on the server, so this can be left and opened again at any time.
+async function watchJob(taskId) {
+  const address = location.hash;
+  const seen = (watched[taskId] ||= {});
+  while (location.hash === address) {
+    let res, task;
+    try {
+      res = await fetch(`/wiki/tasks/${encodeURIComponent(taskId)}`);
+      if (res.ok) task = await res.json();
+      else if (res.status !== 404) throw new Error(res.statusText);
+    } catch {
+      if (location.hash === address) show("Progress", `<div class="notice error">The server is not answering. Trying again…</div>`);
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      continue;
+    }
+    if (location.hash !== address) return;
+    if (!task) return show("Progress", `<div class="notice">This job is no longer running. If it finished, its wiki is on the <a href="#">main page</a>. If the server was restarted, start it again.</div>`);
+    if (task.status === "failed") return fail(task.error || "The job failed.");
+    if (task.status === "completed") {
+      delete watched[taskId];
+      wiki = null;
+      location.hash = link({ repo: task.repo, lang: task.language });
+      return;
+    }
+    drawJob(task, seen);
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 }
 
+function drawJob(task, seen) {
+  const now = Date.now();
+  const step = STAGES.findIndex(([status]) => status === task.status);
+  const writing = task.status === "generating" && task.pages_total > 0;
+  const left = writing ? remaining(seen, task, now) : null;
+  const stages = STAGES.map(([, name], i) =>
+    `<li class="${i < step ? "written" : i === step ? "writing" : "waiting"}">${i < step ? "✓" : i === step ? "▸" : "○"} ${name}</li>`).join("");
+  const pages = (task.wiki_structure?.pages || []).map((page, i) => {
+    const state = writing ? pageState(task, page, i) : "waiting";
+    return `<li class="${state}">${state === "written" ? "✓" : state === "writing" ? "▸" : "○"} ${esc(page.title)}${state === "writing" ? " — writing…" : ""}</li>`;
+  }).join("");
+  show(`Writing ${task.repo}`, `<div class="notice">
+      ${step < 0 ? "Waiting for another job to finish." : `Step ${step + 1} of 3.`}
+      ${writing ? `${task.pages_done} of ${task.pages_total} articles written.` : ""}
+      Running for ${duration(now - task.submitted_at)}.
+      ${left === null ? (writing ? "Time left is shown once two more articles are written." : "") : `About ${duration(left)} left.`}
+      <div class="bar ${writing && task.pages_done ? "" : "busy"}"><span style="width:${writing ? Math.round((100 * task.pages_done) / task.pages_total) : 0}%"></span></div></div>
+    <article><ul class="todo">${stages}</ul>${pages && `<h2>Articles</h2><ul class="todo">${pages}</ul>`}
+    <p>You can leave or reload this page. The job carries on and is listed on the <a href="#">main page</a>.</p></article>`);
+}
+
 async function route() {
-  if (generating) return;
   if ($("zoom").open) $("zoom").close();
   const hash = new URLSearchParams(location.hash.slice(1));
   const repo = hash.get("repo");
   const lang = hash.get("lang") || "en";
   try {
+    if (hash.get("task")) return await watchJob(hash.get("task"));
     if (!repo) return await showHome();
     if (wiki?.key !== `${repo}/${lang}`) {
       const data = await api(`/api/wiki_cache?${cacheQuery(repo, lang)}`);
