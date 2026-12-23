@@ -1,10 +1,12 @@
 {
   "embedder": {
-    "client_class": "LiteLLMClient",
-    "batch_size": 10,
+    "client_class": "FastEmbedClient",
+    "initialize_kwargs": {
+      "model_dir": "api/models/jina-embeddings-v2-small-en"
+    },
+    "batch_size": 16,
     "model_kwargs": {
-      "model": "nvidia/nemotron-3.5-embed-1b:free",
-      "encoding_format": "float"
+      "model": "jinaai/jina-embeddings-v2-small-en"
     }
   },
   "embedder_ollama": {

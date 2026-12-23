@@ -1,0 +1,30 @@
+{
+    "per_channel": true,
+    "reduce_range": true,
+    "per_model_config": {
+        "model": {
+            "op_types": [
+                "Mul",
+                "ReduceMean",
+                "Unsqueeze",
+                "MatMul",
+                "Gather",
+                "Concat",
+                "Add",
+                "Transpose",
+                "Softmax",
+                "Sqrt",
+                "Pow",
+                "Constant",
+                "Sub",
+                "Div",
+                "Cast",
+                "Reshape",
+                "Erf",
+                "Identity",
+                "Shape"
+            ],
+            "weight_type": "QInt8"
+        }
+    }
+}

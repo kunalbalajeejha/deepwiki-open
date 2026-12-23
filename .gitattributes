@@ -1,0 +1,2 @@
+# Model and token table files must be byte-identical on every system
+api/models/** -text

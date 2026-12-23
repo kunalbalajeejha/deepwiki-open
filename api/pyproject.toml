@@ -35,6 +35,7 @@ gitpython = ">=3.2.1"
 urllib3 = ">=2.8.0"
 multidict = ">=6.9.1,<7"
 pyjwt = ">=2.15.1"
+fastembed = ">=0.8"
 
 
 [build-system]
