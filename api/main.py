@@ -1,9 +1,11 @@
 import logging
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 import uvicorn
 
 # Load environment variables from .env file
@@ -70,6 +72,11 @@ for module in (
     codemap,
 ):
     app.include_router(module.router)
+
+# Plain HTML UI served by this process (no Node needed): http://localhost:8001/ui/
+app.mount(
+    "/ui", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="ui"
+)
 
 
 @app.get("/")
