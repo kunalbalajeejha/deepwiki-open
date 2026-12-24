@@ -17,6 +17,25 @@ Give it a folder on your computer and it writes a wiki about the code in it, wit
 
 You also need access to a Python package source (PyPI or an internal mirror) for the install step.
 
+## Scripts
+
+| | Mac and Linux | Windows |
+|---|---|---|
+| Set up once | `scripts/setup.sh` | `scripts\setup.bat` |
+| Start the server | `scripts/start.sh` | `scripts\start.bat` |
+| Index a folder | `scripts/index.sh FOLDER` | `scripts\index.bat FOLDER` |
+
+The steps below do the same by hand.
+
+With the server running, `index` writes a wiki from a template in `scripts/templates` (`default`, `swift`, `node`, `python`), which says what to leave out:
+
+```
+scripts/index.sh ~/code/app --template swift --dry-run
+scripts/index.sh ~/code/app --template swift --provider claude-code --model haiku
+```
+
+`--dry-run` lists what would be indexed and flags files that may hold secrets, without sending anything. `--reindex` reads the files again after the code changes. To make your own template, copy one and pass its path to `--template`.
+
 ## Install
 
 Get the code, then run the commands for your system from the project folder.
@@ -81,7 +100,7 @@ Use **Ask** on any article to question the code. **Deep Research** asks the mode
 
 To write with your Claude subscription instead, install [Claude Code](https://code.claude.com/docs/en/overview), sign in once, and choose the **Claude-code** provider and the `haiku` model under **Options**. Each article is sent its source files, up to about 40,000 tokens. Embeddings stay local; the code sent for writing goes to Anthropic and counts towards your usage limits. This is for your own use on your own machine: do not run it as a service for other people.
 
-Indexes and wikis are saved in `.adalflow` in your home folder. Delete a folder's file in `.adalflow/repo/databases` to index it again after its code changes.
+Indexes and wikis are saved in `.adalflow` in your home folder (`%APPDATA%\adalflow` on Windows). Delete a folder's file in `repo/databases` there, or use `--reindex`, to index it again after its code changes.
 
 ## How indexing works
 

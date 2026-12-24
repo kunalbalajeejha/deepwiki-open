@@ -1,2 +1,6 @@
 # Model and token table files must be byte-identical on every system
 api/models/** -text
+# Scripts need their own system's line endings
+*.bat text eol=crlf
+*.sh text eol=lf
+scripts/env.template text eol=lf

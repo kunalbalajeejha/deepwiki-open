@@ -1,0 +1,24 @@
+{
+  "comprehensive": false,
+  "language": "en",
+  "excluded_dirs": [
+    ".build",
+    ".claude",
+    ".codegraph",
+    ".playwright-mcp",
+    ".swiftpm",
+    ".ua",
+    ".wrangler",
+    "Carthage",
+    "DerivedData",
+    "Pods",
+    "build",
+    "build-sim",
+    "node_modules",
+    "xcuserdata"
+  ],
+  "excluded_files": [
+    "Package.resolved",
+    "GoogleService-Info.plist"
+  ]
+}

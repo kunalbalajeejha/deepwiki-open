@@ -130,3 +130,25 @@ async def test_extra_context_reaches_the_prompt(streamer):
 
     assert "LISTED FILE TEXT" in streamer.prompts[-1]
     assert "Answering without retrieval" not in streamer.prompts[-1]
+
+
+@pytest.mark.parametrize("index_on_disk, builds", [(True, 1), (False, 2)])
+async def test_a_deleted_index_is_built_again_without_a_restart(
+    streamer, monkeypatch, index_on_disk, builds
+):
+    made = []
+
+    async def _prepare_retriever(self, *args, **kwargs):
+        made.append(self)
+
+    monkeypatch.setattr(research.RAG, "aprepare_retriever", _prepare_retriever)
+    monkeypatch.setattr(research, "repo_index_exist", lambda repo: index_on_disk)
+    request = ChatCompletionRequest(
+        repo_url="https://github.com/o/r",
+        messages=[ChatMessage(role="user", content="q")],
+    )
+
+    await research.prepare_repo_index(request)
+    await research.prepare_repo_index(request)
+
+    assert len(made) == builds

@@ -48,6 +48,12 @@ async def prepare_repo_index(
         tuple(sorted(request.included_dirs or [])),
         tuple(sorted(request.included_files or [])),
     )
+    if _ck in _RAG_CACHE and not repo_index_exist(
+        repo=Repo(repo_url=request.repo_url, repo_type=request.type)
+    ):
+        # The saved index was deleted to have the files read again.
+        for key in [k for k in _RAG_CACHE if k[0] == request.repo_url]:
+            del _RAG_CACHE[key]
     if _ck in _RAG_CACHE:
         logger.info("Reusing cached RAG retriever for %s", request.repo_url)
         return _RAG_CACHE[_ck]

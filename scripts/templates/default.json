@@ -1,0 +1,13 @@
+{
+  "comprehensive": false,
+  "language": "en",
+  "excluded_dirs": [
+    ".claude",
+    ".codegraph",
+    ".playwright-mcp",
+    ".ua",
+    ".wrangler",
+    "node_modules"
+  ],
+  "excluded_files": []
+}
