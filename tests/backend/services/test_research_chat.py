@@ -91,3 +91,42 @@ async def test_prompt_keeps_own_turns_in_order_and_excludes_last_question(stream
     ) in prompt
     assert "<user>Q3</user>" not in prompt
     assert "<query>\nQ3\n</query>" in prompt
+
+
+class _FailingStreamer(_CapturingStreamer):
+    async def respond_stream(self, prompt):
+        yield "partial"
+        raise RuntimeError("read timed out")
+
+
+@pytest.mark.parametrize("raise_errors", [False, True])
+async def test_model_errors_are_shown_in_chat_and_raised_for_wikis(
+    streamer, monkeypatch, raise_errors
+):
+    monkeypatch.setattr(
+        research.ChatStreamer, "create", lambda **kwargs: _FailingStreamer()
+    )
+    request = ChatCompletionRequest(
+        repo_url="https://github.com/o/r",
+        messages=[ChatMessage(role="user", content="q")],
+    )
+    response = await research.research_chat(request, raise_errors=raise_errors)
+
+    if raise_errors:
+        with pytest.raises(RuntimeError, match="read timed out"):
+            [chunk async for chunk in response]
+    else:
+        assert "read timed out" in "".join([chunk async for chunk in response])
+
+
+async def test_extra_context_reaches_the_prompt(streamer):
+    request = ChatCompletionRequest(
+        repo_url="https://github.com/o/r",
+        messages=[ChatMessage(role="user", content="q")],
+    )
+    response = await research.research_chat(request, extra_context="LISTED FILE TEXT")
+    async for _ in response:
+        pass
+
+    assert "LISTED FILE TEXT" in streamer.prompts[-1]
+    assert "Answering without retrieval" not in streamer.prompts[-1]

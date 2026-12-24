@@ -79,6 +79,8 @@ Open http://127.0.0.1:8001/ui/ and enter the full path of a folder, for example 
 
 Use **Ask** on any article to question the code. **Deep Research** asks the model in up to five rounds. Use **Codemap** to see how something works as numbered steps linked to the code. Neither is saved.
 
+To write with your Claude subscription instead, install [Claude Code](https://code.claude.com/docs/en/overview), sign in once, and choose the **Claude-code** provider and the `haiku` model under **Options**. Each article is sent its source files, up to about 40,000 tokens. Embeddings stay local; the code sent for writing goes to Anthropic and counts towards your usage limits. This is for your own use on your own machine: do not run it as a service for other people.
+
 Indexes and wikis are saved in `.adalflow` in your home folder. Delete a folder's file in `.adalflow/repo/databases` to index it again after its code changes.
 
 ## How indexing works

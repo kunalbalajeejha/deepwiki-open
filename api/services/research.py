@@ -81,7 +81,14 @@ async def prepare_repo_index(
 
 async def research_chat(
     request: ChatCompletionRequest,
+    raise_errors: bool = False,
+    extra_context: str = "",
 ) -> AsyncIterator[str]:
+    """Stream the answer. A model error is written into the stream for a reader,
+    or raised when `raise_errors` is set, so it is never saved as content.
+
+    `extra_context` is source text sent along with the search results. It does
+    not count towards the size limit of the question."""
     input_too_large = False
     if request.messages and len(request.messages) > 0:
         last_message = request.messages[-1]
@@ -207,6 +214,9 @@ async def research_chat(
             logger.error(f"Error retrieving documents: {str(e)}")
             context_text = ""
 
+    if extra_context:
+        context_text = f"{extra_context}\n\n{context_text}"
+
     # Get repository information
     repo_url = request.repo_url
     repo_name = repo_url.split("/")[-1] if "/" in repo_url else repo_url
@@ -275,6 +285,8 @@ async def research_chat(
                         yield chunk
                 except Exception as e2:
                     logger.error("Error in fallback streaming response: %s", str(e2))
+                    if raise_errors:
+                        raise
                     yield (
                         "\nI apologize, but your request is too large for me to process. "
                         "Please try a shorter query or break it into smaller parts."
@@ -282,6 +294,8 @@ async def research_chat(
             else:
                 error_str = f"Error with {streamer.provider} API: {e}"
                 logger.error(error_str, exc_info=True)
+                if raise_errors:
+                    raise
                 if streamer.error_hint:
                     error_str += f"\n\n{streamer.error_hint}"
                 yield "\n" + error_str

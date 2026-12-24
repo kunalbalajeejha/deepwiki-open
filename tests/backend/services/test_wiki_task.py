@@ -122,17 +122,19 @@ async def test_submit_serves_cache(monkeypatch):
 # --------------------------------------------------------------------------- #
 # run_task() state machine
 # --------------------------------------------------------------------------- #
-async def test_page_failure_yields_placeholder_but_completes(monkeypatch):
+async def test_page_failure_keeps_other_pages_and_fails_the_task(monkeypatch):
     monkeypatch.setattr(wt, "repo_index_exist", lambda repo: True)
     monkeypatch.setattr(wt, "WIKI_PAGE_RETRIES", 1)
 
     saved: dict = {}
 
     async def fake_determine(task):
-        return _structure(1)
+        return _structure(2)
 
     async def failing_generate(task, page):
-        raise RuntimeError("boom")
+        if page.id == "page-1":
+            raise RuntimeError("boom")
+        return page.model_copy(update={"content": "good"})
 
     async def fake_save(task, pages):
         saved.update(pages)
@@ -144,8 +146,10 @@ async def test_page_failure_yields_placeholder_but_completes(monkeypatch):
     task = _req()
     await generate_repo_wiki(task)
 
-    assert task.status == TaskStatus.COMPLETED  # one bad page must not fail the task
+    assert task.status == TaskStatus.FAILED
+    assert "1 of 2 articles failed" in task.error and "boom" in task.error
     assert "Error generating content: boom" in saved["page-1"].content
+    assert saved["page-2"].content == "good"
 
 
 async def test_determine_structure_failure_fails_task(monkeypatch):
@@ -167,7 +171,7 @@ async def test_determine_structure_failure_fails_task(monkeypatch):
 # generate_page (real implementation)
 # --------------------------------------------------------------------------- #
 async def test_generate_page_strips_fences_and_resolves_citations(monkeypatch):
-    async def fake_research_chat(request):
+    async def fake_research_chat(request, **options):
         async def gen():
             yield "```markdown\n"
             yield "# P1\n\nExplained here [README.md:1-2]().\n"
@@ -225,7 +229,7 @@ async def test_run_task_end_to_end(monkeypatch):
         wt, "read_repo_file_tree", lambda p, *a, **k: ("README.md\nsrc/a.py", "readme")
     )
 
-    async def fake_research(request):
+    async def fake_research(request, **options):
         # structure prompt contains "<file_tree>"; page prompt does not.
         is_structure = "<file_tree>" in request.messages[-1].content
         body = _STRUCT_XML if is_structure else "# P1\n\nExplained [README.md:1]()."
@@ -267,7 +271,7 @@ async def test_determine_structure_passes_file_filters(monkeypatch):
 
     monkeypatch.setattr(wt, "read_repo_file_tree", fake_tree)
 
-    async def fake_research(request):
+    async def fake_research(request, **options):
         async def gen():
             yield _STRUCT_XML
 
@@ -303,7 +307,7 @@ async def test_public_dict_hides_token():
 
 
 async def test_generate_page_keeps_closing_fence_of_trailing_code_block(monkeypatch):
-    async def fake_research_chat(request):
+    async def fake_research_chat(request, **options):
         async def gen():
             yield "# P1\n\n```mermaid\ngraph TD\n  A --> B\n```"
 
@@ -322,3 +326,65 @@ async def test_generate_page_keeps_closing_fence_of_trailing_code_block(monkeypa
     out = await wt._generate_page(_req(), page)
 
     assert out.content.endswith("```mermaid\ngraph TD\n  A --> B\n```")
+
+
+# --------------------------------------------------------------------------- #
+# listed source files are sent with the page request (claude-code only)
+# --------------------------------------------------------------------------- #
+async def _page_context(monkeypatch, folder, files, **request) -> str:
+    """Generate one page and return the file text that was sent with it."""
+    seen: dict = {}
+
+    async def fake_research_chat(chat_request, **options):
+        seen.update(options)
+
+        async def gen():
+            yield "# P1"
+
+        return gen()
+
+    monkeypatch.setattr(wt, "research_chat", fake_research_chat)
+    page = _structure(1).pages[0].model_copy(update={"filePaths": files})
+    task = _req(type="local", repo_url=str(folder), **request)
+    await wt._generate_page(task, page)
+    return seen.get("extra_context", "")
+
+
+@pytest.fixture
+def folder(tmp_path):
+    root = tmp_path / "project"
+    (root / "build").mkdir(parents=True)
+    (root / "a.py").write_text("first = 1\nsecond = 2\n")
+    (root / "big.py").write_text("x = 1\n" * 100)
+    (root / ".env").write_text("SECRET=hunter2\n")
+    (root / "build" / "out.py").write_text("generated = True\n")
+    (tmp_path / "outside.py").write_text("private = True\n")
+    (root / "link.py").symlink_to(tmp_path / "outside.py")
+    return root
+
+
+async def test_listed_files_are_sent_with_line_numbers(monkeypatch, folder):
+    context = await _page_context(monkeypatch, folder, ["/a.py"], provider="claude-code")
+
+    assert "## File Path: a.py" in context
+    assert "1: first = 1\n2: second = 2" in context
+
+
+async def test_only_files_the_indexer_accepts_are_sent(monkeypatch, folder):
+    names = [".env", "build/out.py", "../outside.py", "link.py", "missing.py"]
+    context = await _page_context(monkeypatch, folder, names, provider="claude-code")
+
+    assert context == ""
+
+
+async def test_files_over_the_budget_are_left_out_whole(monkeypatch, folder):
+    monkeypatch.setattr(wt, "PAGE_FILES_MAX_CHARS", 200)
+    context = await _page_context(
+        monkeypatch, folder, ["big.py", "a.py"], provider="claude-code"
+    )
+
+    assert "a.py" in context and "big.py" not in context
+
+
+async def test_other_providers_get_no_extra_files(monkeypatch, folder):
+    assert await _page_context(monkeypatch, folder, ["a.py"], provider="litellm") == ""

@@ -1,6 +1,14 @@
 {
   "default_provider": "google",
   "providers": {
+    "claude-code": {
+      "default_model": "haiku",
+      "supportsCustomModel": true,
+      "models": {
+        "haiku": {},
+        "sonnet": {}
+      }
+    },
     "dashscope": {
       "default_model": "qwen-plus",
       "supportsCustomModel": true,

@@ -228,6 +228,21 @@ class LiteLLMChatStreamer(_OpenAICompatStreamer):
         return LiteLLMClient()
 
 
+class ClaudeCodeChatStreamer(ChatStreamer):
+    provider = "claude-code"
+    error_hint = "Check that Claude Code is installed and signed in (run `claude` once)."
+
+    def __init__(self, *, model: str, model_config: MODEL_CFG):
+        from api.clients import ClaudeCodeClient
+
+        self.client = ClaudeCodeClient()
+        self.model = model
+
+    async def respond_stream(self, prompt: str) -> AsyncIterator[str]:
+        async for text in self.client.stream(prompt, self.model):
+            yield text
+
+
 class BedrockChatStreamer(ChatStreamer):
     provider = "bedrock"
     error_hint = (

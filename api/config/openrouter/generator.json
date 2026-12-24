@@ -11,6 +11,14 @@
         }
       },
       "client_class": "LiteLLMClient"
+    },
+    "claude-code": {
+      "default_model": "haiku",
+      "supportsCustomModel": true,
+      "models": {
+        "haiku": {},
+        "sonnet": {}
+      }
     }
   }
 }

@@ -1,5 +1,6 @@
 import os
 import re
+from pathlib import Path
 import asyncio
 from typing import Callable, Any
 from collections.abc import Coroutine
@@ -20,6 +21,7 @@ from api.schemas import (
     RepoInfo,
     TaskStatus,
 )
+from api.config import iterate_files
 from api.repository import Repo
 from api.rag import repo_index_exist
 from api.services.research import prepare_repo_index, research_chat
@@ -209,6 +211,53 @@ class TaskRegistry:
 registry = TaskRegistry()
 
 
+PAGE_ERROR = "Error generating content"
+
+# Providers whose models take whole source files, and how much to send per page
+# (about 40,000 tokens).
+PROVIDERS_SENT_WHOLE_FILES = {"claude-code"}
+PAGE_FILES_MAX_CHARS = 160_000
+
+
+def _read_listed_files(r, paths: list[str]) -> str:
+    """The page's own source files, numbered by line.
+
+    The list is written by a model, so only files the indexer would accept are
+    read: nothing excluded, and nothing outside the folder."""
+    root = Path(Repo(r.repo_url, r.type, access_token=r.token).save_path).resolve()
+    allowed = {
+        Path(name).as_posix().lstrip("/")
+        for name in iterate_files(
+            str(root),
+            excluded_dirs=r.excluded_dirs,
+            excluded_files=r.excluded_files,
+            included_dirs=r.included_dirs,
+            included_files=r.included_files,
+        )
+    }
+    parts: list[str] = []
+    left_out: list[str] = []
+    used = 0
+    for name in dict.fromkeys(path.lstrip("/") for path in paths):
+        file = root / name
+        if name not in allowed or not file.resolve().is_relative_to(root):
+            left_out.append(name)
+            continue
+        lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+        numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(lines, 1))
+        part = f"## File Path: {name}\n\n{numbered}"
+        if used + len(part) > PAGE_FILES_MAX_CHARS:
+            left_out.append(name)
+            continue
+        used += len(part)
+        parts.append(part)
+    logger.info("Sending %d listed files (%d characters)", len(parts), used)
+    if left_out:
+        logger.warning("Listed files not sent: %s", ", ".join(left_out))
+    return "\n\n".join(parts)
+
+
+
 async def generate_repo_wiki(task: WikiTask) -> None:
     """Drive one task through the state machine (SPEC.md §7)."""
     r = task.request
@@ -231,6 +280,14 @@ async def generate_repo_wiki(task: WikiTask) -> None:
         pages = await _generate_pages(task, structure)
 
         await _save(task, pages)
+        failed = [page.title for page in pages.values() if page.content.startswith(PAGE_ERROR)]
+        if failed:
+            # The good articles are saved, but the job must not look successful.
+            reason = next(p.content for p in pages.values() if p.content.startswith(PAGE_ERROR))
+            raise RuntimeError(
+                f"{len(failed)} of {len(pages)} articles failed: {', '.join(failed)}. {reason} "
+                "The others are saved."
+            )
         task.status = TaskStatus.COMPLETED
         logger.info("Wiki task completed for %s", task.repo_key)
     except Exception as e:
@@ -281,7 +338,7 @@ async def _generate_page_with_retry(task: WikiTask, page: WikiPage) -> WikiPage:
             )
     # Give up: return an error-placeholder page so the wiki still completes.
     return page.model_copy(
-        update={"content": f"Error generating content: {last_error}"}
+        update={"content": f"{PAGE_ERROR}: {str(last_error) or type(last_error).__name__}"}
     )
 
 
@@ -352,7 +409,7 @@ async def _determine_structure(task: WikiTask) -> WikiStructureModel:
     )
 
     text = ""
-    async for chunk in await research_chat(chat_request):
+    async for chunk in await research_chat(chat_request, raise_errors=True):
         text += chunk
 
     return parse_wiki_structure(text, comprehensive=r.comprehensive)
@@ -397,10 +454,18 @@ async def _generate_page(task: WikiTask, page: WikiPage) -> WikiPage:
         messages=[ChatMessage(role="user", content=prompt)],
     )
 
+    files_text = ""
+    if r.provider in PROVIDERS_SENT_WHOLE_FILES:
+        files_text = await asyncio.to_thread(_read_listed_files, r, page.filePaths)
+
     content = ""
-    async for chunk in await research_chat(chat_request):
+    async for chunk in await research_chat(
+        chat_request, raise_errors=True, extra_context=files_text
+    ):
         content += chunk
 
+    if not content.strip():
+        raise RuntimeError("The model returned an empty reply.")
     content = _strip_markdown_fences(content)
     content = post_process_wiki_content(content, list(page.filePaths), ctx)
     return page.model_copy(update={"content": content})

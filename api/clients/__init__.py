@@ -10,6 +10,7 @@ from adalflow.components.model_client import (
 
 from .anthropic import AnthropicBedrockClient
 from .bedrock import BedrockClient
+from .claude_code import ClaudeCodeClient
 from .dashscope import DashscopeClient
 from .fastembed import FastEmbedClient
 from .google_embedder import GoogleEmbedderClient
@@ -21,6 +22,7 @@ __all__ = [
     "AnthropicBedrockClient",
     "AzureAIClient",
     "BedrockClient",
+    "ClaudeCodeClient",
     "DashscopeClient",
     "FastEmbedClient",
     "GoogleEmbedderClient",
