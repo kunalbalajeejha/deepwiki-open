@@ -74,6 +74,8 @@
   .ask .row { display: flex; gap: 14px; align-items: center; margin-top: 6px; font-size: 13px; }
   .ask .row button { margin-left: auto; }
   .question { font-weight: 700; font-size: 16px; margin: 24px 0 4px; padding: 8px 12px; background: var(--box); border-left: 4px solid var(--link); white-space: pre-wrap; }
+  .sources { margin: 4px 0 12px; }
+  .sources ul { margin: 4px 0 0; font-size: 13px; overflow-wrap: anywhere; }
   .stage > summary { font-size: 13px; margin: 8px 0; }
   .step { border: 1px solid var(--faint); background: var(--box); padding: 8px 12px; margin: 10px 0; }
   .step header { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; }
@@ -133,18 +135,21 @@
 <script src="chat.js"></script>
 <script src="codemap.js"></script>
 <script src="progress.js"></script>
+<script src="sources.js"></script>
 <script>
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "neutral", suppressErrorRendering: true });
 
 const { slug, linkCitations } = wikiLinks;
 const { answer } = wikiChat;
-const { follow: followCodemap, linkSteps } = wikiCodemap;
+const { follow: followCodemap, linkSteps, modelFor } = wikiCodemap;
+const { foldSources } = wikiSources;
 const { duration, remaining, pageState } = wikiProgress;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const EXTENSIONS = { py: "python", js: "javascript", jsx: "javascript", mjs: "javascript", ts: "typescript", tsx: "typescript",
   h: "c", cc: "cpp", cs: "csharp", rs: "rust", rb: "ruby", sh: "bash", yml: "yaml", md: "markdown", html: "markup", xml: "markup", kt: "kotlin" };
 let providers = [];
+let pickedModel = false;  // the reader chose a model under Options
 let wiki = null;      // { key, data } of the wiki on screen
 const watched = {};   // by job: what has been seen, for the time estimate
 const chats = {};     // by wiki: { turns, running: AbortController | null }
@@ -153,7 +158,7 @@ const sourceFiles = {}; // by wiki: paths that answers may name
 let diagramCount = 0;
 
 const link = (params) => "#" + new URLSearchParams(params);
-const render = (markdown, files, here) => DOMPurify.sanitize(marked.parse(linkCitations(markdown, files, here)),
+const render = (markdown, files, here) => DOMPurify.sanitize(marked.parse(foldSources(linkCitations(markdown, files, here))),
   { FORBID_TAGS: ["img", "style", "form", "input"] });
 const cacheQuery = (repo, lang) => new URLSearchParams({ owner: "local", repo, repo_type: "local", language: lang });
 const folderOf = (data, repo) => data.repo?.repoUrl || repo;
@@ -528,14 +533,18 @@ async function showCodemap(repo, lang) {
 
 async function makeCodemap(map, data, repo, lang, question) {
   if (!question) return;
-  Object.assign(map, { question, result: null, error: null, phase: "analyzing", running: new AbortController() });
+  Object.assign(map, { question, result: null, partial: null, error: null, phase: "analyzing", running: new AbortController() });
   const { signal } = map.running;
   drawCodemap(map, repo, lang);
   try {
-    const stream = await post("/codemap/stream", { ...requestFor(data, repo, lang), question }, signal);
-    map.result = await followCodemap(stream, (phase) => { map.phase = phase; drawCodemap(map, repo, lang); });
+    const stream = await post("/codemap/stream", { ...requestFor(data, repo, lang), ...codemapModel(data), question }, signal);
+    map.result = await followCodemap(stream,
+      (phase) => { map.phase = phase; drawCodemap(map, repo, lang); },
+      (codemap) => { map.partial = codemap; });
   } catch (error) {
     map.error = signal.aborted ? "Stopped." : error.message;
+    // Keep the steps if they had already arrived.
+    if (map.partial) map.result = { codemap: map.partial, degraded: true };
   }
   map.running = null;
   await drawCodemap(map, repo, lang);
@@ -543,22 +552,26 @@ async function makeCodemap(map, data, repo, lang, question) {
 
 const PHASES = { analyzing: "Reading the code", initial_codemap: "Mapping the steps", diagrams: "Writing guides and diagrams" };
 
+// A codemap is written by the wiki's model unless another was chosen.
+const codemapModel = (data) => modelFor(data, { provider: $("provider").value, model: $("model").value },
+  pickedModel, providers.map((p) => p.id));
+
 // Draw the codemap, if it is the one on screen.
 async function drawCodemap(map, repo, lang) {
   const box = $("codemap");
   if (!box || codemaps[`${repo}/${lang}`] !== map) return;
   $("make").textContent = map.running ? "Stop" : "Make codemap";
+  let progress = "";
   if (map.running) {
     const step = Object.keys(PHASES).indexOf(map.phase);
-    box.innerHTML = `<div class="notice">${esc(PHASES[map.phase])}… (step ${step + 1} of 3)<div class="bar"><span style="width:${(step + 0.5) * 33}%"></span></div></div>`;
-    return;
-  }
-  if (!map.result) {
+    progress = `<div class="notice">${esc(PHASES[map.phase])}… (step ${step + 1} of 3)<div class="bar"><span style="width:${(step + 0.5) * 33}%"></span></div></div>`;
+    if (!map.partial) return void (box.innerHTML = progress);
+  } else if (!map.result) {
     box.innerHTML = map.error ? `<div class="notice error">${esc(map.error)}</div>` : "";
     return;
   }
 
-  const { codemap, degraded } = map.result;
+  const { codemap, degraded } = map.running ? { codemap: map.partial } : map.result;
   const ids = codemap.sections.flatMap((s) => s.steps.map((step) => step.id));
   const prose = (text) => render(linkSteps(text, ids), sourceFiles[`${repo}/${lang}`].paths, { repo, lang });
   const citation = (cite) => {
@@ -573,7 +586,7 @@ async function drawCodemap(map, repo, lang) {
     return `<pre><code class="language-${esc(EXTENSIONS[extension] || extension)}">${esc(step.code)}</code></pre>`;
   };
 
-  box.innerHTML = `<h2>${esc(codemap.title)}</h2>
+  box.innerHTML = `${progress}${map.error ? `<div class="notice error">${esc(map.error)}</div>` : ""}<h2>${esc(codemap.title)}</h2>
     ${degraded ? `<div class="notice">The model's guides and diagrams could not be read, so only the steps are shown.</div>` : ""}
     ${prose(codemap.summary || "")}
     ${codemap.sections.length ? "" : `<div class="notice">The model returned no steps. Try again, or ask a narrower question.</div>`}
@@ -701,7 +714,8 @@ setTheme(localStorage.getItem("deepwiki-theme") || (matchMedia("(prefers-color-s
 $("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
 $("zoom-close").onclick = () => $("zoom").close();
 $("form").onsubmit = (event) => { event.preventDefault(); generate($("path").value); };
-$("provider").onchange = fillModels;
+$("provider").onchange = () => { pickedModel = true; fillModels(); };
+$("model").onchange = () => { pickedModel = true; };
 window.onhashchange = route;
 
 (async () => {

@@ -16,5 +16,5 @@ def test_ui_page_and_its_scripts_are_served():
         assert f"vendor/{name}" in page.text
         assert client.get(f"/ui/vendor/{name}").status_code == 200
 
-    for script in ("links.js", "chat.js", "codemap.js", "progress.js"):
+    for script in ("links.js", "chat.js", "codemap.js", "progress.js", "sources.js"):
         assert client.get(f"/ui/{script}").status_code == 200

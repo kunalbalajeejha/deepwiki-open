@@ -256,10 +256,10 @@ For EACH section, write:
 - "guide": a concise prose explanation (2-4 sentences) of what the section accomplishes.
 - "diagram": a valid Mermaid diagram source string (e.g. a "graph LR" or "flowchart TD") that
   illustrates the flow of that section. Use only Mermaid syntax; do NOT wrap it in ```mermaid fences.
-Keep every other field (title, summary, steps, citations, ids) EXACTLY as given. Do not add or remove steps.
 </task>
 
 <output_format>
-Output ONLY the complete updated JSON object with the same shape as the skeleton, now with
-"guide" and "diagram" filled for each section. No markdown fences, no commentary.
+Output ONLY a JSON object holding the new text for each section, matched by its id. Do not repeat
+titles, steps, code or citations. No markdown fences, no commentary. Shape:
+{{"sections": [{{"id": "1", "guide": "<prose>", "diagram": "<mermaid source>"}}]}}
 </output_format>"""

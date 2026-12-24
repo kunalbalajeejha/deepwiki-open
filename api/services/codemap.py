@@ -10,7 +10,6 @@ Results are streamed to the client as newline-delimited JSON (NDJSON) events so 
 can render the three-phase progress (analyzing -> initial codemap -> diagrams/guides).
 """
 
-import asyncio
 import json
 import os
 import re
@@ -20,11 +19,13 @@ from api.chat import ChatStreamer, prompt_builder
 from api.config import get_model_config
 from api.logger import get_logger
 from api.prompts import CODEMAP_ENRICH_PROMPT, CODEMAP_SKELETON_PROMPT
-from api.rag import RAG
 from api.schemas import CodeMap, CodeMapRequest
 from api.repository import Repo
+from api.services.research import prepare_repo_index
 
 logger = get_logger(__name__)
+
+ENRICH_ATTEMPTS = 2
 
 
 def _event(**payload) -> str:
@@ -217,6 +218,22 @@ def _ground_citations(codemap: CodeMap, repo_dir: str) -> None:
                 cit.start_line, cit.end_line = loc
 
 
+def _add_guides(codemap: CodeMap, reply: dict) -> CodeMap:
+    """A copy of the codemap with each section's guide and diagram from the reply."""
+    added = {str(s.get("id")): s for s in reply.get("sections", []) if isinstance(s, dict)}
+    final = codemap.model_copy(deep=True)
+    filled = 0
+    for section in final.sections:
+        new = added.get(section.id, {})
+        for field in ("guide", "diagram"):
+            if isinstance(new.get(field), str) and new[field].strip():
+                setattr(section, field, new[field])
+                filled += 1
+    if not filled:
+        raise ValueError("The reply had no guides or diagrams for these sections")
+    return final
+
+
 async def generate_codemap(request: CodeMapRequest) -> AsyncIterator[str]:
     """Generate a codemap, yielding NDJSON progress + result events."""
     repo_url = request.repo_url
@@ -232,16 +249,8 @@ async def generate_codemap(request: CodeMapRequest) -> AsyncIterator[str]:
 
     # ---- Phase 1a: analyzing code (RAG retrieval) ---------------------------------
     yield _phase("analyzing", "start")
-    rag = await asyncio.to_thread(RAG, provider=request.provider, model=request.model)
-    await rag.aprepare_retriever(
-        request.repo_url,
-        request.type,
-        request.token,
-        excluded_files=request.excluded_files,
-        excluded_dirs=request.excluded_dirs,
-        included_files=request.included_files,
-        included_dirs=request.included_dirs,
-    )
+    # The same loaded index that chat and wiki generation use.
+    rag = await prepare_repo_index(request)
     retrieved = await rag.acall(request.question, language=request.language or "en")
     documents = retrieved[0].documents if retrieved and retrieved[0].documents else []
     logger.info("Codemap retrieval returned %d chunks", len(documents))
@@ -274,6 +283,14 @@ async def generate_codemap(request: CodeMapRequest) -> AsyncIterator[str]:
         return
     yield _phase("initial_codemap", "done", section_count=len(skeleton.sections))
 
+    # Ground citation line numbers against the real source (LLM line numbers are
+    # guesses; the verbatim snippet is authoritative).
+    repo_dir = (getattr(rag.db_manager, "repo_paths", None) or {}).get("save_repo_dir")
+    if repo_dir:
+        _ground_citations(skeleton, repo_dir)
+    # The steps can be read while the guides and diagrams are written.
+    yield _event(type="codemap", data=skeleton.model_dump(), partial=True)
+
     # ---- Phase 2: diagrams and guides ---------------------------------------------
     yield _phase("diagrams", "start")
     enrich_query = (
@@ -287,8 +304,9 @@ async def generate_codemap(request: CodeMapRequest) -> AsyncIterator[str]:
     )
     final = skeleton
     try:
-        final = CodeMap.model_validate(
-            await _generate_json(_new_streamer, enrich_prompt, attempts=2)
+        final = _add_guides(
+            skeleton,
+            await _generate_json(_new_streamer, enrich_prompt, attempts=ENRICH_ATTEMPTS),
         )
         yield _phase("diagrams", "done")
     except Exception as e:  # noqa: BLE001
@@ -296,12 +314,6 @@ async def generate_codemap(request: CodeMapRequest) -> AsyncIterator[str]:
         # still gets a usable codemap.
         logger.warning("Diagram/guide enrichment failed, using skeleton: %s", e)
         yield _phase("diagrams", "done", degraded=True)
-
-    # Ground citation line numbers against the real source (LLM line numbers are
-    # guesses; the verbatim snippet is authoritative).
-    repo_dir = (getattr(rag.db_manager, "repo_paths", None) or {}).get("save_repo_dir")
-    if repo_dir:
-        _ground_citations(final, repo_dir)
 
     yield _event(type="codemap", data=final.model_dump())
     yield _event(type="done")

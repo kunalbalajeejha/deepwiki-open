@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
-const { follow, linkSteps } = createRequire(import.meta.url)('../../api/static/codemap.js');
+const { follow, linkSteps, modelFor } = createRequire(import.meta.url)('../../api/static/codemap.js');
 
 const lines = (...events) => events.map((e) => JSON.stringify(e) + '\n').join('');
 async function* pieces(text, size) {
@@ -42,4 +42,29 @@ test('throws when the stream ends without a codemap', async () => {
 test('links markers for steps that exist', () => {
   assert.equal(linkSteps('Add [1a], then [2b] and [9z].', ['1a', '2b']),
     'Add [1a](#step-1a), then [2b](#step-2b) and [9z].');
+});
+
+test('hands over the steps before the guides are written', async () => {
+  const early = { title: 'early', summary: '', sections: [] };
+  const stream = lines({ type: 'codemap', data: early, partial: true }, { type: 'codemap', data: map });
+  const seen = [];
+  const result = await follow(pieces(stream, 5), () => {}, (codemap) => seen.push(codemap));
+
+  assert.deepEqual(seen, [early]);
+  assert.deepEqual(result.codemap, map);
+});
+
+test('steps alone do not count as a finished codemap', async () => {
+  const stream = lines({ type: 'codemap', data: map, partial: true });
+  await assert.rejects(follow(pieces(stream, 1000), () => {}), /without a codemap/);
+});
+
+test('uses the model that wrote the wiki unless one was chosen', () => {
+  const data = { provider: 'claude-code', model: 'haiku' };
+  const shown = { provider: 'litellm', model: 'free' };
+  const known = ['litellm', 'claude-code'];
+  assert.deepEqual(modelFor(data, shown, false, known), { provider: 'claude-code', model: 'haiku' });
+  assert.deepEqual(modelFor(data, shown, true, known), shown);
+  assert.deepEqual(modelFor({}, shown, false, known), shown);
+  assert.deepEqual(modelFor({ provider: 'gone', model: 'm' }, shown, false, known), shown);
 });
